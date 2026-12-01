@@ -36,12 +36,187 @@ type Props = {
   paused?: boolean;
 };
 
-// Procedural vertical grip grooves + subtle battery-door seam for the LatheGeometry grip.
-// Lathe UV: u=0/1 is +Z (front), u=0.25 is +X (inner valley), u=0.5 is -Z (back), u=0.75 is -X (left flank).
-// v runs 0 (bottom) -> 1 (top dome apex); rib cutoff at y=0.65 is at v = 32/48.
+// Cross-browser rounded-rectangle canvas path helper (avoids crash on browsers without ctx.roundRect).
+function canvasRoundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.arcTo(x + w, y, x + w, y + rad, rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.arcTo(x + w, y + h, x + w - rad, y + h, rad);
+  ctx.lineTo(x + rad, y + h);
+  ctx.arcTo(x, y + h, x, y + h - rad, rad);
+  ctx.lineTo(x, y + rad);
+  ctx.arcTo(x, y, x + rad, y, rad);
+  ctx.closePath();
+}
+
+// Helper to scale UVs on non-extruded parts so procedural micro-grain matches the extruded body shell.
+function scaleGeometryUVs(geo: THREE.BufferGeometry, sx: number, sy: number) {
+  const uv = geo.getAttribute("uv");
+  if (!uv) return geo;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+// Deterministic pseudo-random PRNG for repeatable tactile plastic micro-grain.
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Fine bead-blasted matte polycarbonate grain (bump + roughness) matching the tactile Instax shell.
+function bodySurfaceTextures() {
+  const size = 512;
+  const bumpCanvas = document.createElement("canvas");
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bg = bumpCanvas.getContext("2d")!;
+
+  const roughCanvas = document.createElement("canvas");
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rg = roughCanvas.getContext("2d")!;
+
+  const bImg = bg.createImageData(size, size);
+  const rImg = rg.createImageData(size, size);
+  const rand = mulberry32(4219);
+
+  for (let i = 0; i < size * size; i++) {
+    const n1 = rand();
+    const n2 = rand();
+    // Subtle stippled micro-grain centered around mid-grey
+    const grain = (n1 + n2) * 0.5 - 0.5;
+    const bVal = Math.max(0, Math.min(255, Math.round(128 + grain * 84)));
+    // Roughness map modulates 0.52..0.64 range when material roughness = 1.0
+    const rVal = Math.max(0, Math.min(255, Math.round(146 + grain * 28)));
+    const p = i * 4;
+    bImg.data[p] = bImg.data[p + 1] = bImg.data[p + 2] = bVal;
+    bImg.data[p + 3] = 255;
+    rImg.data[p] = rImg.data[p + 1] = rImg.data[p + 2] = rVal;
+    rImg.data[p + 3] = 255;
+  }
+  bg.putImageData(bImg, 0, 0);
+  rg.putImageData(rImg, 0, 0);
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(0.45, 0.45);
+  bumpMap.anisotropy = 4;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.repeat.set(0.45, 0.45);
+  roughnessMap.anisotropy = 4;
+
+  return { bumpMap, roughnessMap };
+}
+
+// Sculpted ergonomic left grip BufferGeometry with UV mapping compatible with gripTextures().
+// Lathe UV convention: u=0/1 is +Z (front), u=0.25 is +X (inner valley), u=0.5 is -Z (back), u=0.75 is -X (left flank).
+function buildGripGeometry(H: number) {
+  const uSegs = 128;
+  const vColSegs = 34;
+  const vDomeSegs = 22;
+  const vSegs = vColSegs + vDomeSegs; // 56 vertical rings
+  const yBot = -H / 2;
+  const yColTop = 0.62;
+  const domeRise = 2.15; // rises cleanly to y = 2.77 below viewfinder pocket
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let iv = 0; iv <= vSegs; iv++) {
+    const v = iv / vSegs;
+    let y: number;
+    let sFront = 1;
+    let sBack = 1;
+    let sInner = 1;
+    let sOuter = 1;
+    let zShift = 0;
+
+    if (iv <= vColSegs) {
+      const t = iv / vColSegs;
+      y = yBot + t * (yColTop - yBot);
+      const chamf = iv === 0 ? 0.90 : iv === 1 ? 0.97 : iv === 2 ? 0.995 : 1.0;
+      sFront = sBack = sInner = sOuter = chamf;
+    } else {
+      const a = ((iv - vColSegs) / vDomeSegs) * (Math.PI / 2);
+      y = yColTop + Math.sin(a) * domeRise;
+      const c = Math.cos(a);
+      // Smooth ~39 deg shoulder landing pad for the shutter button, merging flush into the body
+      sFront = Math.pow(c, 1.35);
+      sBack = Math.pow(c, 0.9);
+      zShift = -0.45 * (1 - c);
+      sInner = Math.pow(c, 0.65);
+      sOuter = 0.988 + 0.012 * c;
+    }
+
+    for (let iu = 0; iu <= uSegs; iu++) {
+      const u = iu / uSegs;
+      const theta = u * Math.PI * 2;
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+
+      const xScale = sinT >= 0 ? sInner : sOuter;
+      const zScale = cosT >= 0 ? sFront : sBack;
+
+      const x = sinT * 1.75 * xScale;
+      const z = zShift + cosT * (cosT >= 0 ? 3.12 : 3.04) * zScale;
+
+      positions.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  const row = uSegs + 1;
+  for (let iv = 0; iv < vSegs; iv++) {
+    for (let iu = 0; iu < uSegs; iu++) {
+      const a = iv * row + iu;
+      const b = a + 1;
+      const c = (iv + 1) * row + iu;
+      const d = c + 1;
+      indices.push(a, b, d, a, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // Weld seam normals across u=0 and u=1 so the front center of the grip shades seamlessly
+  const norm = geo.getAttribute("normal");
+  for (let iv = 0; iv <= vSegs; iv++) {
+    const i0 = iv * row;
+    const i1 = iv * row + uSegs;
+    const nx = norm.getX(i0) + norm.getX(i1);
+    const ny = norm.getY(i0) + norm.getY(i1);
+    const nz = norm.getZ(i0) + norm.getZ(i1);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    norm.setXYZ(i0, nx / len, ny / len, nz / len);
+    norm.setXYZ(i1, nx / len, ny / len, nz / len);
+  }
+  norm.needsUpdate = true;
+  return geo;
+}
+
+// High-res procedural vertical grip grooves, circular shutter clearance, battery-door seam,
+// downward arrow detent, rear 'S' counter window, and matching micro-grain for the grip.
 function gripTextures() {
-  const w = 1024;
-  const h = 512;
+  const w = 2048;
+  const h = 1024;
 
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = w;
@@ -53,53 +228,140 @@ function gripTextures() {
   bumpCanvas.height = h;
   const bg = bumpCanvas.getContext("2d")!;
 
-  // Smooth base (top dome & unribbed inner valley stay smooth)
+  const roughCanvas = document.createElement("canvas");
+  roughCanvas.width = w;
+  roughCanvas.height = h;
+  const rg = roughCanvas.getContext("2d")!;
+
+  // Smooth base with subtle micro-grain baked into bump & roughness
   cg.fillStyle = "#ffffff";
   cg.fillRect(0, 0, w, h);
-  bg.fillStyle = "#cccccc";
-  bg.fillRect(0, 0, w, h);
 
-  const ribTopV = 32 / 48; // y = 0.65
+  const bImg = bg.createImageData(w, h);
+  const rImg = rg.createImageData(w, h);
+  const rand = mulberry32(9107);
+  for (let i = 0; i < w * h; i++) {
+    const grain = (rand() + rand()) * 0.5 - 0.5;
+    const bVal = Math.max(0, Math.min(255, Math.round(212 + grain * 26)));
+    const rVal = Math.max(0, Math.min(255, Math.round(148 + grain * 26)));
+    const p = i * 4;
+    bImg.data[p] = bImg.data[p + 1] = bImg.data[p + 2] = bVal;
+    bImg.data[p + 3] = 255;
+    rImg.data[p] = rImg.data[p + 1] = rImg.data[p + 2] = rVal;
+    rImg.data[p + 3] = 255;
+  }
+  bg.putImageData(bImg, 0, 0);
+  rg.putImageData(rImg, 0, 0);
+
+  const ribTopV = 0.6575; // y = 1.05 on the shoulder
   const ribTopPy = Math.round((1 - ribTopV) * h);
-  const ribBotPy = Math.round(h * 0.965);
+  const ribBotPy = Math.round(h * 0.968);
 
-  // Subtle horizontal trim crease where the ribs start
-  cg.fillStyle = "rgba(0,0,0,0.08)";
-  cg.fillRect(0, ribTopPy - 2, w, 3);
-  bg.fillStyle = "#7a7a7a";
-  bg.fillRect(0, ribTopPy - 2, w, 3);
+  // World-to-pixel conversion matched to buildGripGeometry:
+  // v = 0.6575 corresponds to y = 1.05; v = 0.6972 corresponds to button center y = 1.38.
+  const pxPerUnitY = (ribBotPy - ribTopPy) / 6.85;
+  const btnCenterPy = Math.round((1 - 0.6972) * h);
+  const haloR = 1.02; // clean circular margin framing the shutter collar
 
-  // Vertical grooves across the front (u in [0..0.15] and [0.85..1]), left flank (0.62..0.85),
-  // and back thumb-rest (0.40..0.62), skipping the inner valley inside the body (0.15..0.40).
-  const numGrooves = 48;
-  for (let i = 0; i < numGrooves; i++) {
-    const u = (i + 0.5) / numGrooves;
-    if (u > 0.145 && u < 0.4) continue;
-
-    // Under the shutter button (around u = 0 or u = 1), curve the groove tops smoothly downward
-    const distFromFront = Math.min(u, 1 - u);
-    const btnDrop = distFromFront < 0.08 ? Math.cos((distFromFront / 0.08) * (Math.PI / 2)) * 22 : 0;
-    const startPy = ribTopPy + 3 + btnDrop;
-    const len = ribBotPy - startPy;
-    if (len <= 0) continue;
-
-    const gx = u * w;
-    const gw = 5.5;
-    cg.fillStyle = "rgba(0,0,0,0.085)";
-    cg.fillRect(gx - gw / 2, startPy, gw, len);
-    cg.fillStyle = "rgba(255,255,255,0.22)";
-    cg.fillRect(gx + gw / 2, startPy, 2, len);
-
-    bg.fillStyle = "#363636";
-    bg.fillRect(gx - gw / 2, startPy, gw, len);
+  // Crisp horizontal trim crease where the ribs start (skipping the front button shoulder & inner valley)
+  for (let px = 0; px < w; px++) {
+    const u = px / w;
+    if (u > 0.142 && u < 0.405) continue;
+    const dxUnits = Math.min(u, 1 - u) * 15.6;
+    if (dxUnits < haloR * 0.98) continue; // no line cutting across the shutter button shoulder
+    cg.fillStyle = "rgba(0,0,0,0.095)";
+    cg.fillRect(px, ribTopPy - 2, 1, 3);
+    bg.fillStyle = "#626262";
+    bg.fillRect(px, ribTopPy - 2, 1, 3);
   }
 
-  // Crisp vertical battery-door seam on the outer left flank (around u = 0.72)
-  const seamX = 0.72 * w;
-  cg.fillStyle = "rgba(0,0,0,0.14)";
-  cg.fillRect(seamX, ribTopPy - 18, 2.5, ribBotPy - ribTopPy + 18);
+  // Fine rounded vertical grooves (~68 around full perimeter, matching front.jpg & side photos)
+  const numGrooves = 68;
+  for (let i = 0; i < numGrooves; i++) {
+    const u = (i + 0.5) / numGrooves;
+    if (u > 0.142 && u < 0.405) continue; // unribbed inner valley hidden in body
+
+    const dxUnits = Math.min(u, 1 - u) * 15.6;
+    let startPy = ribTopPy + 8;
+    if (dxUnits < haloR) {
+      // Smooth circular arc tracing the lower rim of the shutter collar
+      const dropUnits = Math.sqrt(haloR * haloR - dxUnits * dxUnits);
+      startPy = Math.max(startPy, Math.round(btnCenterPy + dropUnits * pxPerUnitY));
+    }
+    const len = ribBotPy - startPy;
+    if (len <= 6) continue;
+
+    const gx = u * w;
+    const gw = 11.5;
+
+    // Soft shaded groove AO + specular edge highlight
+    const cGrad = cg.createLinearGradient(gx - gw * 0.65, 0, gx + gw * 0.65, 0);
+    cGrad.addColorStop(0, "rgba(255,255,255,0.18)");
+    cGrad.addColorStop(0.28, "rgba(0,0,0,0.075)");
+    cGrad.addColorStop(0.5, "rgba(0,0,0,0.115)");
+    cGrad.addColorStop(0.72, "rgba(0,0,0,0.07)");
+    cGrad.addColorStop(1, "rgba(255,255,255,0.22)");
+    cg.fillStyle = cGrad;
+    cg.beginPath();
+    canvasRoundRect(cg, gx - gw * 0.5, startPy, gw, len, gw * 0.5);
+    cg.fill();
+
+    // Rounded U/V groove profile in bump map for realistic grazing specular highlights
+    const bGrad = bg.createLinearGradient(gx - gw * 0.55, 0, gx + gw * 0.55, 0);
+    bGrad.addColorStop(0, "rgba(232,232,232,0)");
+    bGrad.addColorStop(0.22, "rgba(120,120,120,0.75)");
+    bGrad.addColorStop(0.5, "rgba(38,38,38,0.95)");
+    bGrad.addColorStop(0.78, "rgba(120,120,120,0.75)");
+    bGrad.addColorStop(1, "rgba(232,232,232,0)");
+    bg.fillStyle = bGrad;
+    bg.beginPath();
+    canvasRoundRect(bg, gx - gw * 0.55, startPy, gw * 1.1, len, gw * 0.5);
+    bg.fill();
+  }
+
+  // Crisp vertical battery-door seam near the front-left shoulder (u ~ 0.865) and rear edge (u ~ 0.625)
+  for (const seamU of [0.866, 0.625]) {
+    const sx = seamU * w;
+    cg.fillStyle = "rgba(0,0,0,0.15)";
+    cg.fillRect(sx - 1.5, ribTopPy - 2, 3, ribBotPy - ribTopPy + 2);
+    bg.fillStyle = "#1e1e1e";
+    bg.fillRect(sx - 1.5, ribTopPy - 2, 3, ribBotPy - ribTopPy + 2);
+  }
+
+  // Molded downward triangle '▽' indicator centered on the outer left flank just below the seam
+  const triX = 0.748 * w;
+  const triY = ribTopPy + 20;
+  for (const [ctx, stroke] of [
+    [cg, "rgba(0,0,0,0.16)"],
+    [bg, "#383838"],
+  ] as const) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 3.2;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(triX - 13, triY);
+    ctx.lineTo(triX + 13, triY);
+    ctx.lineTo(triX, triY + 20);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // Rear grip film-counter window ('S') around u ~ 0.515, lower half of grip
+  const cntX = 0.515 * w;
+  const cntY = ribTopPy + (ribBotPy - ribTopPy) * 0.74;
+  cg.fillStyle = "#18181b";
+  cg.beginPath();
+  canvasRoundRect(cg, cntX - 18, cntY - 28, 36, 56, 18);
+  cg.fill();
+  cg.fillStyle = "#c9cbc5";
+  cg.font = "bold 28px sans-serif";
+  cg.textAlign = "center";
+  cg.textBaseline = "middle";
+  cg.fillText("S", cntX, cntY + 1);
   bg.fillStyle = "#222222";
-  bg.fillRect(seamX, ribTopPy - 18, 2.5, ribBotPy - ribTopPy + 18);
+  bg.beginPath();
+  canvasRoundRect(bg, cntX - 20, cntY - 30, 40, 60, 20);
+  bg.fill();
 
   const map = new THREE.CanvasTexture(colorCanvas);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -110,15 +372,21 @@ function gripTextures() {
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.anisotropy = 4;
 
-  return { map, bumpMap };
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = 4;
+
+  return { map, bumpMap, roughnessMap };
 }
 
-// High-res planar-mapped ribbed lens faceplate (color + bump), matching the close-up filter photos.
+// High-res planar-mapped ribbed lens faceplate (color + bump), matching warm filter.jpg:
+// crisp outer bevel ring and clean rounded-cap vertical grooves around every cutout.
 function lensFaceTextures() {
   const size = 1024;
   const cx = size / 2;
   const cy = size / 2;
   const R = size * 0.49;
+  const scale = R / 3.55;
 
   const colorCanvas = document.createElement("canvas");
   colorCanvas.width = size;
@@ -130,43 +398,53 @@ function lensFaceTextures() {
   bumpCanvas.height = size;
   const bg = bumpCanvas.getContext("2d")!;
 
-  cg.fillStyle = "#1a1a1e";
+  cg.fillStyle = "#1b1b1f";
   cg.fillRect(0, 0, size, size);
   bg.fillStyle = "#c8c8c8";
   bg.fillRect(0, 0, size, size);
 
-  const grooves = 44;
+  const grooves = 48;
   const step = (R * 2) / grooves;
-  const grooveW = Math.max(3, step * 0.28);
+  const grooveW = Math.max(4, step * 0.30);
   for (let i = 0; i <= grooves; i++) {
     const gx = cx - R + i * step;
-    cg.fillStyle = "#0e0e11";
-    cg.fillRect(gx - grooveW / 2, 0, grooveW, size);
-    cg.fillStyle = "rgba(255,255,255,0.035)";
-    cg.fillRect(gx + grooveW / 2, 0, 1.5, size);
+    const dx = gx - cx;
+    // Clip groove lengths cleanly inside the inner circular perimeter (smooth outer rim)
+    const rimR = R - 0.14 * scale;
+    if (Math.abs(dx) >= rimR) continue;
+    const halfSpan = Math.sqrt(rimR * rimR - dx * dx);
 
-    bg.fillStyle = "#2b2b2b";
-    bg.fillRect(gx - grooveW / 2, 0, grooveW, size);
+    cg.fillStyle = "#0b0b0e";
+    cg.beginPath();
+    canvasRoundRect(cg, gx - grooveW / 2, cy - halfSpan, grooveW, halfSpan * 2, grooveW / 2);
+    cg.fill();
+
+    cg.fillStyle = "rgba(255,255,255,0.032)";
+    cg.fillRect(gx + grooveW / 2, cy - halfSpan + 6, 1.5, Math.max(0, halfSpan * 2 - 12));
+
+    bg.fillStyle = "#262626";
+    bg.beginPath();
+    canvasRoundRect(bg, gx - grooveW / 2, cy - halfSpan, grooveW, halfSpan * 2, grooveW / 2);
+    bg.fill();
   }
 
   // Smooth un-ribbed zones around cutouts (normalized to faceplate radius = 3.55 in 3D)
-  const scale = R / 3.55;
   const maskCircle = (x: number, y: number, r: number) => {
     const px = cx + x * scale;
     const py = cy - y * scale;
     const pr = r * scale;
-    cg.fillStyle = "#19191d";
+    cg.fillStyle = "#1b1b1f";
     cg.beginPath();
     cg.arc(px, py, pr, 0, Math.PI * 2);
     cg.fill();
-    bg.fillStyle = "#b8b8b8";
+    bg.fillStyle = "#bcbcbc";
     bg.beginPath();
     bg.arc(px, py, pr, 0, Math.PI * 2);
     bg.fill();
   };
 
-  maskCircle(0, 0, 1.42);
-  maskCircle(2.04, 0.02, 0.68);
+  maskCircle(0, 0, 1.46);
+  maskCircle(2.04, 0.02, 0.70);
 
   const maskPill = (x: number, y: number, w: number, h: number) => {
     const px = cx + x * scale;
@@ -174,35 +452,37 @@ function lensFaceTextures() {
     const pw = w * scale;
     const ph = h * scale;
     for (const [ctx, fill] of [
-      [cg, "#19191d"],
-      [bg, "#b8b8b8"],
+      [cg, "#1b1b1f"],
+      [bg, "#bcbcbc"],
     ] as const) {
       ctx.fillStyle = fill;
       ctx.beginPath();
-      ctx.roundRect(px - pw / 2, py - ph / 2, pw, ph, pw / 2);
+      canvasRoundRect(ctx, px - pw / 2, py - ph / 2, pw, ph, pw / 2);
       ctx.fill();
     }
   };
-  maskPill(-2.1, 0, 0.8, 1.36);
+  maskPill(-2.1, 0, 0.84, 1.40);
 
+  // Smooth un-ribbed track around the bottom-right arc switch
   for (const [ctx, fill] of [
-    [cg, "#19191d"],
-    [bg, "#b8b8b8"],
+    [cg, "#1b1b1f"],
+    [bg, "#bcbcbc"],
   ] as const) {
     ctx.strokeStyle = fill;
-    ctx.lineWidth = 0.6 * scale;
+    ctx.lineWidth = 0.64 * scale;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.arc(cx, cy, 2.48 * scale, (26 * Math.PI) / 180, (64 * Math.PI) / 180);
+    ctx.arc(cx, cy, 2.48 * scale, (25 * Math.PI) / 180, (65 * Math.PI) / 180);
     ctx.stroke();
   }
 
+  // Smooth outer black rim around the perimeter of the faceplate
   for (const [ctx, fill] of [
-    [cg, "#19191d"],
-    [bg, "#c0c0c0"],
+    [cg, "#1b1b1f"],
+    [bg, "#c4c4c4"],
   ] as const) {
     ctx.strokeStyle = fill;
-    ctx.lineWidth = 0.24 * scale;
+    ctx.lineWidth = 0.28 * scale;
     ctx.beginPath();
     ctx.arc(cx, cy, R - 0.1 * scale, 0, Math.PI * 2);
     ctx.stroke();
@@ -216,43 +496,105 @@ function lensFaceTextures() {
   return { map, bumpMap };
 }
 
-// Flash window: fine fresnel lens grid over a bright reflector, clipped to a stadium silhouette.
-function flashTexture() {
-  const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 96;
-  const g = c.getContext("2d")!;
-  g.clearRect(0, 0, 256, 96);
+// High-res Fresnel optical lenslet texture (alpha map + bump) for the interior of the flash window,
+// letting the faceted chrome reflector and xenon tube shine cleanly behind crisp micro-lens ribs.
+function flashTextures() {
+  const w = 512;
+  const h = 192;
+  const colorCanvas = document.createElement("canvas");
+  colorCanvas.width = w;
+  colorCanvas.height = h;
+  const g = colorCanvas.getContext("2d")!;
+
+  const bumpCanvas = document.createElement("canvas");
+  bumpCanvas.width = w;
+  bumpCanvas.height = h;
+  const bg = bumpCanvas.getContext("2d")!;
+
+  g.clearRect(0, 0, w, h);
+  bg.fillStyle = "#808080";
+  bg.fillRect(0, 0, w, h);
+
   g.save();
+  bg.save();
+  for (const ctx of [g, bg]) {
+    ctx.beginPath();
+    canvasRoundRect(ctx, 14, 14, w - 28, h - 28, (h - 28) / 2);
+    ctx.clip();
+  }
+
+  // Central horizontal cylindrical magnification band over the xenon tube
+  const tubeBand = g.createLinearGradient(0, 42, 0, h - 42);
+  tubeBand.addColorStop(0, "rgba(255,255,255,0)");
+  tubeBand.addColorStop(0.32, "rgba(255,255,252,0.20)");
+  tubeBand.addColorStop(0.5, "rgba(255,255,255,0.36)");
+  tubeBand.addColorStop(0.68, "rgba(255,255,252,0.20)");
+  tubeBand.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = tubeBand;
+  g.fillRect(88, 36, w - 176, h - 72);
+
+  // Fine vertical Fresnel lenslet ribs across central optical grid (x: 84 .. w - 84)
+  for (let x = 84; x <= w - 84; x += 8) {
+    g.fillStyle = "rgba(255,255,255,0.28)";
+    g.fillRect(x, 14, 2, h - 28);
+    g.fillStyle = "rgba(35,40,35,0.16)";
+    g.fillRect(x + 2, 14, 1.5, h - 28);
+
+    const rb = bg.createLinearGradient(x - 3, 0, x + 5, 0);
+    rb.addColorStop(0, "#484848");
+    rb.addColorStop(0.5, "#f0f0f0");
+    rb.addColorStop(1, "#484848");
+    bg.fillStyle = rb;
+    bg.fillRect(x - 3, 14, 8, h - 28);
+  }
+
+  // Fine horizontal Fresnel ridges across central optical grid
+  for (let y = 26; y <= h - 26; y += 12) {
+    g.fillStyle = "rgba(255,255,255,0.22)";
+    g.fillRect(84, y, w - 168, 2);
+    g.fillStyle = "rgba(35,40,35,0.14)";
+    g.fillRect(84, y + 2, w - 168, 1.5);
+
+    bg.fillStyle = "rgba(235,235,235,0.5)";
+    bg.fillRect(84, y, w - 168, 2.5);
+  }
+
+  // Subtle curved outer Fresnel steps in left & right side reflector zones
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 4; k++) {
+      const rx = side < 0 ? 78 - k * 14 : w - 78 + k * 14;
+      g.strokeStyle = "rgba(255,255,255,0.22)";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(rx, 16);
+      g.lineTo(rx, h - 16);
+      g.stroke();
+
+      bg.strokeStyle = "#d8d8d8";
+      bg.lineWidth = 3;
+      bg.beginPath();
+      bg.moveTo(rx, 16);
+      bg.lineTo(rx, h - 16);
+      bg.stroke();
+    }
+  }
+
+  // Crisp subtle inner edge border highlight
+  g.strokeStyle = "rgba(255,255,248,0.25)";
+  g.lineWidth = 2.5;
   g.beginPath();
-  g.roundRect(8, 8, 240, 80, 40);
-  g.clip();
-  const tube = g.createLinearGradient(0, 26, 0, 70);
-  tube.addColorStop(0, "rgba(255,255,255,0)");
-  tube.addColorStop(0.5, "rgba(255,255,250,0.42)");
-  tube.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = tube;
-  g.fillRect(8, 24, 240, 48);
-  g.strokeStyle = "rgba(130,132,115,0.42)";
-  g.lineWidth = 1.4;
-  for (let x = 14; x < 244; x += 6) {
-    g.beginPath();
-    g.moveTo(x, 8);
-    g.lineTo(x, 88);
-    g.stroke();
-  }
-  g.strokeStyle = "rgba(130,132,115,0.28)";
-  g.lineWidth = 1.2;
-  for (let y = 18; y < 80; y += 10) {
-    g.beginPath();
-    g.moveTo(8, y);
-    g.lineTo(248, y);
-    g.stroke();
-  }
+  canvasRoundRect(g, 16, 16, w - 32, h - 32, (h - 32) / 2);
+  g.stroke();
+
   g.restore();
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  bg.restore();
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.anisotropy = 4;
+  return { map, bumpMap };
 }
 
 // Paint a square cover-cropped project thumbnail onto a circular canvas texture.
@@ -382,7 +724,12 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     const host = hostRef.current!;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    } catch {
+      return;
+    }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -417,37 +764,43 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
 
     // ---- materials ----
     const bodyColor = new THREE.Color(body);
+    const { bumpMap: bodyBump, roughnessMap: bodyRough } = bodySurfaceTextures();
     const bodyMat = new THREE.MeshPhysicalMaterial({
       color: bodyColor.clone(),
-      roughness: 0.56,
-      clearcoat: 0.08,
-      clearcoatRoughness: 0.55,
-      envMapIntensity: 0.35,
+      bumpMap: bodyBump,
+      bumpScale: 0.015,
+      roughnessMap: bodyRough,
+      roughness: 1.0,
+      clearcoat: 0.06,
+      clearcoatRoughness: 0.62,
+      envMapIntensity: 0.36,
     });
-    const { map: gripMap, bumpMap: gripBump } = gripTextures();
+    const { map: gripMap, bumpMap: gripBump, roughnessMap: gripRough } = gripTextures();
     const gripMat = new THREE.MeshPhysicalMaterial({
       color: bodyColor.clone(),
       map: gripMap,
       bumpMap: gripBump,
-      bumpScale: 0.08,
-      roughness: 0.58,
-      clearcoat: 0.06,
-      clearcoatRoughness: 0.6,
-      envMapIntensity: 0.32,
+      bumpScale: 0.085,
+      roughnessMap: gripRough,
+      roughness: 1.0,
+      clearcoat: 0.05,
+      clearcoatRoughness: 0.65,
+      envMapIntensity: 0.34,
     });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.48, envMapIntensity: 0.5 });
-    const darkRecess = new THREE.MeshStandardMaterial({ color: 0x0f0f12, roughness: 0.62, envMapIntensity: 0.3 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.44, envMapIntensity: 0.55 });
+    const darkRecess = new THREE.MeshStandardMaterial({ color: 0x0d0d10, roughness: 0.64, envMapIntensity: 0.28 });
+    const brushedMetal = new THREE.MeshStandardMaterial({ color: 0xbac0be, metalness: 0.85, roughness: 0.28, envMapIntensity: 1.1 });
     const { map: faceMap, bumpMap: faceBump } = lensFaceTextures();
     const lensFace = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: faceMap,
       bumpMap: faceBump,
-      bumpScale: 0.045,
-      roughness: 0.52,
-      envMapIntensity: 0.45,
+      bumpScale: 0.048,
+      roughness: 0.5,
+      envMapIntensity: 0.48,
     });
-    const gloss = new THREE.MeshPhysicalMaterial({ color: 0x0a0a0c, roughness: 0.1, clearcoat: 1, envMapIntensity: 1.0 });
-    const glass = new THREE.MeshPhysicalMaterial({ color: 0x1a2634, roughness: 0.03, metalness: 0.55, clearcoat: 1, envMapIntensity: 1.7 });
+    const gloss = new THREE.MeshPhysicalMaterial({ color: 0x0a0a0c, roughness: 0.08, clearcoat: 1, envMapIntensity: 1.05 });
+    const glass = new THREE.MeshPhysicalMaterial({ color: 0x1a2634, roughness: 0.03, metalness: 0.55, clearcoat: 1, envMapIntensity: 1.75 });
     const lensGlass = new THREE.MeshPhysicalMaterial({ color: 0x13202e, roughness: 0.02, metalness: 0.6, clearcoat: 1, envMapIntensity: 2.1 });
     const mirror = new THREE.MeshStandardMaterial({ color: 0xf7f7f7, metalness: 0.96, roughness: 0.05, envMapIntensity: 1.5 });
     // Project preview texture inside the lens circle
@@ -476,29 +829,62 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     });
 
     const led = new THREE.MeshPhysicalMaterial({
-      color: 0xff7a18,
-      emissive: 0xff5e00,
-      emissiveIntensity: 0.95,
-      roughness: 0.12,
-      clearcoat: 1,
-    });
-    const flashBezelMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdbe2c4,
-      roughness: 0.08,
+      color: 0xff7b18,
+      emissive: 0xff5a00,
+      emissiveIntensity: 0.85,
+      roughness: 0.1,
       clearcoat: 1,
       transparent: true,
-      opacity: 0.62,
-      envMapIntensity: 1.4,
+      opacity: 0.9,
+    });
+    const ledCore = new THREE.MeshBasicMaterial({ color: 0xffb84d });
+    const flashCoverMat = new THREE.MeshPhysicalMaterial({
+      color: 0xeaf0da,
+      roughness: 0.04,
+      metalness: 0.02,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      envMapIntensity: 2.0,
+    });
+    const flashRimMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd5ddb8,
+      roughness: 0.12,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.58,
+      envMapIntensity: 1.6,
     });
     const flashReflectorMat = new THREE.MeshStandardMaterial({
-      color: 0xe6e8e3,
-      metalness: 0.88,
+      color: 0xeff1ec,
+      metalness: 0.94,
+      roughness: 0.08,
+      emissive: 0xfff6dc,
+      emissiveIntensity: 0,
+      envMapIntensity: 1.5,
+    });
+    const flashFacetMat = new THREE.MeshStandardMaterial({
+      color: 0xd8dcd6,
+      metalness: 0.92,
       roughness: 0.14,
       emissive: 0xfff6dc,
       emissiveIntensity: 0,
-      envMapIntensity: 1.2,
+      envMapIntensity: 1.35,
     });
-    const flashLines = new THREE.MeshBasicMaterial({ map: flashTexture(), transparent: true, depthWrite: false });
+    const { map: flashOpticMap, bumpMap: flashOpticBump } = flashTextures();
+    const flashLines = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: flashOpticMap,
+      bumpMap: flashOpticBump,
+      bumpScale: 0.025,
+      roughness: 0.12,
+      metalness: 0.1,
+      transparent: true,
+      depthWrite: false,
+      envMapIntensity: 1.5,
+    });
     const seam = new THREE.MeshBasicMaterial({
       color: 0x000000,
       transparent: true,
@@ -601,15 +987,18 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     add(seamGeo, seamLine, 0, 0, -0.35);
 
     // ---- viewfinder optics inside the recessed pocket ----
-    add(new RoundedBoxGeometry(1.04, 1.0, 0.18, 2, 0.14), gloss, vfX - 0.04, vfY + 0.04, FRONT - 0.44);
-    add(new THREE.PlaneGeometry(0.76, 0.72), glass, vfX - 0.04, vfY + 0.04, FRONT - 0.34);
-    add(cyl(0.24, 0.24, 0.03, 32), lensGlass, vfX - 0.04, vfY + 0.04, FRONT - 0.32);
-    const vfGlint = overlay(add(new THREE.CircleGeometry(0.065, 16), highlight, vfX + 0.06, vfY + 0.12, FRONT - 0.3));
+    add(new RoundedBoxGeometry(1.06, 1.02, 0.2, 2, 0.14), gloss, vfX - 0.04, vfY + 0.04, FRONT - 0.44);
+    add(new THREE.PlaneGeometry(0.76, 0.72), darkRecess, vfX - 0.04, vfY + 0.04, FRONT - 0.35);
+    add(cyl(0.28, 0.28, 0.03, 32), mirror, vfX - 0.04, vfY + 0.04, FRONT - 0.34);
+    add(cyl(0.25, 0.25, 0.04, 32), lensGlass, vfX - 0.04, vfY + 0.04, FRONT - 0.325);
+    add(new THREE.PlaneGeometry(0.76, 0.72), glass, vfX - 0.04, vfY + 0.04, FRONT - 0.305);
+    const vfGlint = overlay(add(new THREE.PlaneGeometry(0.14, 0.16), highlight, vfX + 0.07, vfY + 0.11, FRONT - 0.295));
     vfGlint.renderOrder = 3;
 
-    // ---- status light (flush vertical amber pill) ----
+    // ---- status light (flush vertical amber pill with bright inner LED core) ----
     add(new RoundedBoxGeometry(0.32, 0.84, 0.14, 3, 0.15), darkRecess, -3.05, 4.02, FRONT - 0.03);
-    add(new RoundedBoxGeometry(0.26, 0.76, 0.14, 3, 0.13), led, -3.05, 4.02, FRONT - 0.005);
+    add(new RoundedBoxGeometry(0.14, 0.42, 0.08, 3, 0.07), ledCore, -3.05, 4.02, FRONT - 0.005);
+    add(new RoundedBoxGeometry(0.26, 0.76, 0.14, 3, 0.13), led, -3.05, 4.02, FRONT - 0.002);
 
     // ---- top panel: flush stadium-shaped dark inlay and recessed film slot ----
     const topPlateGeo = new THREE.ExtrudeGeometry(stadiumShape(9.8, 2.02), {
@@ -622,80 +1011,136 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     });
     topPlateGeo.rotateX(-Math.PI / 2);
     add(topPlateGeo, dark, -0.2, H / 2 - 0.13, -0.25);
-    add(new RoundedBoxGeometry(7.7, 0.12, 0.3, 2, 0.06), gloss, 0.05, H / 2 + 0.005, -0.25);
+    // Thin chamfered slot frame + deep dark ejection slot
+    add(new RoundedBoxGeometry(7.92, 0.06, 0.44, 2, 0.08), darkRecess, 0.05, H / 2 + 0.025, -0.25);
+    add(new RoundedBoxGeometry(7.68, 0.14, 0.28, 2, 0.05), gloss, 0.05, H / 2 + 0.005, -0.25);
 
-    // ---- flash: top-right corner, clear pale-champagne translucent stadium bezel + chrome reflector ----
+    // ---- flash: multi-layer optical assembly (dark housing, faceted chrome reflector wings,
+    // xenon tube with end electrodes, Fresnel lenslet grid, pale-champagne acrylic rim & cover) ----
     const flashX = 4.92;
     const flashY = 4.92;
     const flashZ = FRONT - 0.04;
-    const flashRecessGeo = new THREE.ExtrudeGeometry(stadiumShape(2.74, 1.06), {
-      depth: 0.12,
+    const flashRecessGeo = new THREE.ExtrudeGeometry(stadiumShape(2.86, 1.14), {
+      depth: 0.14,
       bevelEnabled: true,
       bevelThickness: 0.04,
       bevelSize: 0.04,
       bevelSegments: 3,
-      curveSegments: 20,
+      curveSegments: 24,
     });
-    add(flashRecessGeo, darkRecess, flashX, flashY, flashZ + 0.02);
-    const flashReflectorGeo = new THREE.ExtrudeGeometry(stadiumShape(2.58, 0.92), {
-      depth: 0.1,
+    add(flashRecessGeo, darkRecess, flashX, flashY, flashZ - 0.02);
+
+    // Faceted chrome back & angled reflector cavity
+    const flashReflectorGeo = new THREE.ExtrudeGeometry(stadiumShape(2.54, 0.88), {
+      depth: 0.08,
       bevelEnabled: true,
-      bevelThickness: 0.03,
-      bevelSize: 0.03,
+      bevelThickness: 0.02,
+      bevelSize: 0.02,
       bevelSegments: 2,
       curveSegments: 20,
     });
-    add(flashReflectorGeo, flashReflectorMat, flashX, flashY, flashZ + 0.1);
-    const tube = add(cyl(0.11, 0.11, 1.65, 16), mirror, flashX, flashY, flashZ + 0.22);
+    add(flashReflectorGeo, flashReflectorMat, flashX, flashY, flashZ + 0.07);
+
+    // Left & right angled reflector facets + top/bottom sloped chrome strips (catch bright/dark reflections)
+    for (const side of [-1, 1]) {
+      const wing = add(new THREE.PlaneGeometry(0.42, 0.72), flashFacetMat, flashX + side * 0.98, flashY, flashZ + 0.18);
+      wing.rotation.y = -side * 0.44;
+      const capWall = add(new THREE.BoxGeometry(0.18, 0.72, 0.14), flashReflectorMat, flashX + side * 1.18, flashY, flashZ + 0.16);
+      capWall.rotation.y = -side * 0.25;
+    }
+    for (const vSide of [-1, 1]) {
+      const horizFacet = add(new THREE.PlaneGeometry(1.75, 0.22), flashFacetMat, flashX, flashY + vSide * 0.34, flashZ + 0.16);
+      horizFacet.rotation.x = vSide * 0.48;
+    }
+
+    // Horizontal glass/silver Xenon flash tube & dark electrode end collars
+    const tube = add(cyl(0.115, 0.115, 1.62, 20), mirror, flashX, flashY, flashZ + 0.185);
     tube.rotation.set(0, Math.PI / 2, 0);
-    const flashBezelGeo = new THREE.ExtrudeGeometry(stadiumShape(3.02, 1.24), {
-      depth: 0.24,
+    for (const ex of [-0.82, 0.82]) {
+      const collar = add(cyl(0.135, 0.135, 0.1, 16), brushedMetal, flashX + ex, flashY, flashZ + 0.185);
+      collar.rotation.set(0, Math.PI / 2, 0);
+    }
+
+    // Inner optical Fresnel lenslet plate (catches light glints over the reflector & tube)
+    overlay(add(new THREE.PlaneGeometry(2.62, 0.94), flashLines, flashX, flashY, flashZ + 0.275));
+
+    // Thick hollow pale-champagne acrylic perimeter wall (gives the distinctive edge glow in top/front views)
+    const flashRimWallShape = stadiumShape(3.04, 1.28);
+    flashRimWallShape.holes.push(cwRoundedHole(0, 0, 2.66, 0.94, 0.47));
+    const flashRimWallGeo = new THREE.ExtrudeGeometry(flashRimWallShape, {
+      depth: 0.28,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.08,
+      bevelSegments: 4,
+      curveSegments: 24,
+    });
+    add(flashRimWallGeo, flashRimMat, flashX, flashY, flashZ - 0.02);
+
+    // Clear domed outer polycarbonate cover sealing the flash lens
+    const flashCoverGeo = new THREE.ExtrudeGeometry(stadiumShape(3.02, 1.26), {
+      depth: 0.22,
       bevelEnabled: true,
       bevelThickness: 0.14,
       bevelSize: 0.14,
-      bevelSegments: 5,
+      bevelSegments: 6,
       curveSegments: 24,
     });
-    add(flashBezelGeo, flashBezelMat, flashX, flashY, flashZ - 0.04);
-    overlay(add(new THREE.PlaneGeometry(2.64, 0.96), flashLines, flashX, flashY, flashZ + 0.345));
+    const flashCover = overlay(add(flashCoverGeo, flashCoverMat, flashX, flashY, flashZ - 0.01));
+    flashCover.renderOrder = 3;
 
-    // ---- sculpted ergonomic left grip (curved elliptical cylinder + tilted dome shoulder) ----
-    const gripX = -5.05; // rx = 1.75 => left edge at -6.80 (-W/2), right valley at -3.30
-    const gripZ = 0.41; // rz = 3.11 => front at +3.52 (FRONT+1.32), back at -2.70 (BACK-0.50)
-    const gripPts: THREE.Vector2[] = [];
-    // Bottom bevel & vertical column up to y = 0.65 (32 segments -> v = 32/48)
-    for (let i = 0; i <= 32; i++) {
-      const t = i / 32;
-      const y = -H / 2 + t * (0.65 - -H / 2);
-      const r = i === 0 ? 0.82 : i === 1 ? 0.96 : 1.0;
-      gripPts.push(new THREE.Vector2(r, y));
-    }
-    // Smooth quarter-ellipse upper shoulder dome from y = 0.65 up to y = 2.65 (16 segments)
-    for (let i = 1; i <= 16; i++) {
-      const a = (i / 16) * (Math.PI / 2);
-      gripPts.push(new THREE.Vector2(Math.cos(a), 0.65 + Math.sin(a) * 2.0));
-    }
-    const gripGeo = new THREE.LatheGeometry(gripPts, 96);
-    const gripMesh = add(gripGeo, gripMat, gripX, 0, gripZ);
-    gripMesh.scale.set(1.75, 1, 3.11);
+    // ---- sculpted ergonomic left grip (blended outer wall + smooth shoulder + bottom bevel) ----
+    const gripX = -5.05; // left edge flush at -6.80 (-W/2)
+    const gripZ = 0.41;
+    const gripGeo = buildGripGeometry(H);
+    add(gripGeo, gripMat, gripX, 0, gripZ);
 
-    // ---- shutter button (tilted ~34° on the grip's domed upper shoulder) ----
+    // ---- shutter button (sculpted collar + dark beveled well + gently crowned shutter cap) ----
     const btnGroup = new THREE.Group();
-    btnGroup.position.set(gripX, 1.45, gripZ + 2.86);
-    btnGroup.rotation.x = -0.58;
+    btnGroup.position.set(gripX, 1.38, gripZ + 2.824);
+    btnGroup.rotation.x = -0.674;
     model.add(btnGroup);
-    add(cyl(0.88, 0.9, 0.18, 48), darkRecess, 0, 0, -0.04, btnGroup);
-    const button = add(cyl(0.8, 0.82, 0.24, 48), bodyMat, 0, 0, 0.04, btnGroup);
+
+    // Molded body-colored shoulder collar framing the shutter well
+    const collarPts = [
+      new THREE.Vector2(1.06, -0.10),
+      new THREE.Vector2(1.01, -0.02),
+      new THREE.Vector2(0.92, 0.025),
+      new THREE.Vector2(0.86, 0.025),
+      new THREE.Vector2(0.84, -0.08),
+    ];
+    const collarGeo = scaleGeometryUVs(new THREE.LatheGeometry(collarPts, 64), 1.8, 1.8);
+    collarGeo.rotateX(Math.PI / 2);
+    add(collarGeo, bodyMat, 0, 0, 0, btnGroup);
+
+    // Deep dark circular pocket recess around the shutter button
+    add(cyl(0.85, 0.85, 0.14, 48), darkRecess, 0, 0, -0.055, btnGroup);
+
+    // Sculpted circular shutter button cap with rounded chamfer & gentle convex crown
+    const btnCapPts = [
+      new THREE.Vector2(0.80, -0.06),
+      new THREE.Vector2(0.80, 0.03),
+      new THREE.Vector2(0.77, 0.052),
+      new THREE.Vector2(0.68, 0.064),
+      new THREE.Vector2(0.40, 0.078),
+      new THREE.Vector2(0.0, 0.083),
+    ];
+    const btnCapGeo = scaleGeometryUVs(new THREE.LatheGeometry(btnCapPts, 64), 1.4, 1.4);
+    btnCapGeo.rotateX(Math.PI / 2);
+    const button = add(btnCapGeo, bodyMat, 0, 0, 0.01, btnGroup);
 
     // ---- stepped 4-part lens barrel ----
     const lens = new THREE.Group();
     lens.position.set(1.42, -1.15, FRONT - 0.08);
     model.add(lens);
 
-    // 1. Thick outer body-colored barrel with smoothly rounded front shoulder
+    // 1. Thick outer body-colored barrel with smoothly rounded front shoulder & crisp focus-ring groove
     const lathePts = [
       new THREE.Vector2(3.98, 0.0),
       new THREE.Vector2(4.52, 0.0),
+      new THREE.Vector2(4.52, 0.36),
+      new THREE.Vector2(4.49, 0.38),
+      new THREE.Vector2(4.52, 0.41),
       new THREE.Vector2(4.52, 1.12),
       new THREE.Vector2(4.48, 1.28),
       new THREE.Vector2(4.36, 1.4),
@@ -703,16 +1148,17 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       new THREE.Vector2(4.02, 1.38),
       new THREE.Vector2(3.98, 1.24),
     ];
-    const outerBarrelGeo = new THREE.LatheGeometry(lathePts, 96);
+    const outerBarrelGeo = scaleGeometryUVs(new THREE.LatheGeometry(lathePts, 96), 12, 1.6);
     outerBarrelGeo.rotateX(Math.PI / 2);
     add(outerBarrelGeo, bodyMat, 0, 0, 0, lens);
-    add(new THREE.BoxGeometry(0.06, 0.14, 0.04), seamLine, 0, 4.32, 1.42, lens);
+    add(new RoundedBoxGeometry(0.06, 0.16, 0.05, 2, 0.015), seamLine, 0, 4.32, 1.42, lens);
 
     // 2. Middle black cylindrical step
     add(cyl(3.95, 3.97, 0.78), dark, 0, 0, 1.62, lens);
 
     // 3. Thin body-colored trim collar ring between the two black barrel steps
-    add(cyl(4.0, 4.02, 0.24), bodyMat, 0, 0, 2.1, lens);
+    const trimCollarGeo = scaleGeometryUVs(cyl(4.0, 4.02, 0.24), 12, 0.3);
+    add(trimCollarGeo, bodyMat, 0, 0, 2.1, lens);
     overlay(add(new THREE.RingGeometry(3.59, 4.01, 96), seam, 0, 0, 2.225, lens));
 
     // 4. Front black lens barrel + ribbed faceplate
@@ -720,28 +1166,30 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     add(new THREE.CircleGeometry(3.55, 96), lensFace, 0, 0, 2.955, lens);
     overlay(add(new THREE.RingGeometry(3.5, 3.57, 96), seam, 0, 0, 2.96, lens));
 
-    // Center recessed circular lens well + hollow rounded-square hood + recessed glass optic
+    // Center recessed circular lens well + hollow rounded-square hood + stepped circular glass optic
     add(cyl(1.4, 1.4, 0.04, 64), darkRecess, 0, 0, 2.94, lens);
     overlay(add(new THREE.RingGeometry(1.36, 1.41, 64), seam, 0, 0, 2.965, lens));
-    const lensHoodShape = asymmetricRoundedRect(1.62, 1.46, 0.22, 0.22, 0.22, 0.22);
+    const lensHoodShape = asymmetricRoundedRect(1.64, 1.48, 0.24, 0.24, 0.24, 0.24);
     lensHoodShape.holes.push(cwRoundedHole(0, 0, 1.24, 1.1, 0.14));
     const lensHoodGeo = new THREE.ExtrudeGeometry(lensHoodShape, {
-      depth: 0.14,
+      depth: 0.15,
       bevelEnabled: true,
-      bevelThickness: 0.03,
-      bevelSize: 0.03,
+      bevelThickness: 0.035,
+      bevelSize: 0.035,
       bevelSegments: 3,
       curveSegments: 16,
     });
     add(lensHoodGeo, gloss, 0, 0.02, 2.92, lens);
-    add(new RoundedBoxGeometry(1.26, 1.12, 0.06, 2, 0.12), darkRecess, 0, 0.02, 2.92, lens);
-    add(cyl(0.46, 0.48, 0.08, 32), dark, 0, 0.02, 2.96, lens);
+    add(new RoundedBoxGeometry(1.26, 1.12, 0.06, 2, 0.12), darkRecess, 0, 0.02, 2.91, lens);
+    // Concentric inner lens baffle rings
+    add(cyl(0.50, 0.52, 0.08, 36), dark, 0, 0.02, 2.95, lens);
+    add(cyl(0.42, 0.44, 0.04, 32), darkRecess, 0, 0.02, 2.97, lens);
     const opticDome = add(
-      new THREE.SphereGeometry(0.42, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.4),
+      new THREE.SphereGeometry(0.41, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.42),
       lensGlass,
       0,
       0.02,
-      2.62,
+      2.65,
       lens
     );
     opticDome.rotation.x = Math.PI / 2;
@@ -751,18 +1199,18 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       metalness: 0.25,
       clearcoat: 1,
       transparent: true,
-      opacity: 0.36,
-      envMapIntensity: 1.8,
+      opacity: 0.34,
+      envMapIntensity: 1.85,
     });
-    overlay(add(new THREE.PlaneGeometry(1.16, 1.02), lensWindowMat, 0, 0.02, 3.055, lens));
-    const glint = overlay(add(new THREE.PlaneGeometry(0.08, 0.48), highlight, -0.22, 0.12, 3.065, lens));
+    overlay(add(new THREE.PlaneGeometry(1.16, 1.02), lensWindowMat, 0, 0.02, 3.065, lens));
+    const glint = overlay(add(new THREE.PlaneGeometry(0.08, 0.48), highlight, -0.22, 0.12, 3.075, lens));
     glint.rotation.z = -0.52;
-    overlay(add(new THREE.CircleGeometry(0.055, 16), highlight, 0.14, 0.12, 3.065, lens));
+    overlay(add(new THREE.CircleGeometry(0.055, 16), highlight, 0.14, 0.12, 3.075, lens));
 
     // Circular window on the lens displaying the project being printed (with glossy glass cover)
-    add(cyl(0.6, 0.6, 0.06, 48), darkRecess, 2.04, 0.02, 2.95, lens);
-    add(new THREE.CircleGeometry(0.53, 48), previewMat, 2.04, 0.02, 2.985, lens);
-    overlay(add(new THREE.CircleGeometry(0.53, 48), previewGlass, 2.04, 0.02, 2.995, lens));
+    add(cyl(0.61, 0.61, 0.06, 48), darkRecess, 2.04, 0.02, 2.95, lens);
+    add(new THREE.CircleGeometry(0.54, 48), previewMat, 2.04, 0.02, 2.985, lens);
+    overlay(add(new THREE.CircleGeometry(0.54, 48), previewGlass, 2.04, 0.02, 2.995, lens));
 
     // Dual light sensor holes inside a vertical pill recess (left side)
     const sensorPillGeo = new THREE.ExtrudeGeometry(stadiumShape(0.66, 1.2), {
@@ -771,10 +1219,11 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       curveSegments: 16,
     });
     add(sensorPillGeo, darkRecess, -2.1, 0, 2.93, lens);
-    for (const sy of [0.24, -0.24]) {
-      add(cyl(0.24, 0.24, 0.06, 32), dark, -2.1, sy, 2.95, lens);
-      add(cyl(0.16, 0.16, 0.08, 32), gloss, -2.1, sy, 2.96, lens);
-    }
+    add(cyl(0.24, 0.24, 0.06, 32), dark, -2.1, 0.24, 2.95, lens);
+    add(cyl(0.16, 0.16, 0.08, 32), lensGlass, -2.1, 0.24, 2.96, lens);
+    overlay(add(new THREE.CircleGeometry(0.045, 12), highlight, -2.06, 0.28, 3.005, lens));
+    add(cyl(0.24, 0.24, 0.06, 32), dark, -2.1, -0.24, 2.95, lens);
+    add(cyl(0.15, 0.15, 0.07, 32), darkRecess, -2.1, -0.24, 2.955, lens);
 
     // Curved arc mode/filter switch mount in the lower-right quadrant
     const arcStart = (-62 * Math.PI) / 180;
@@ -786,23 +1235,36 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       curveSegments: 24,
     });
     add(arcGeo, darkRecess, 0, 0, 2.934, lens);
+    // Keep the small blue dot always blue with zero light reflection
     add(cyl(0.105, 0.105, 0.032, 28), filterDot, Math.cos(arcEnd) * arcR, Math.sin(arcEnd) * arcR, 2.952, lens);
     const arcBtnX = Math.cos(arcStart) * arcR;
     const arcBtnY = Math.sin(arcStart) * arcR;
     add(cyl(0.175, 0.185, 0.11, 32), dark, arcBtnX, arcBtnY, 2.99, lens);
     add(cyl(0.155, 0.175, 0.03, 32), dark, arcBtnX, arcBtnY, 3.06, lens);
 
-    // ---- subtle side & rear details ----
-    const leftEyelet = add(cyl(0.14, 0.14, 0.06, 24), darkRecess, -W / 2 + 0.01, 2.35, -0.15);
-    leftEyelet.rotation.y = Math.PI / 2;
-    const rightPin = add(cyl(0.09, 0.09, 0.04, 20), darkRecess, W / 2 - 0.01, 1.0, -0.2);
-    rightPin.rotation.y = Math.PI / 2;
+    // ---- side & rear hardware details ----
+    // Dual circular strap eyelets side-by-side on the upper left grip flank (per side reference photo)
+    for (const holeZ of [-0.36, 0.06]) {
+      const eyelet = add(cyl(0.11, 0.11, 0.08, 24), darkRecess, -W / 2 + 0.02, 1.98, holeZ);
+      eyelet.rotation.y = Math.PI / 2;
+    }
+    // Small recessed metallic screw on right flank (per main_5150df8a.jpg)
+    const screwRing = add(cyl(0.12, 0.12, 0.04, 20), darkRecess, W / 2 - 0.01, 0.95, -0.22);
+    screwRing.rotation.y = Math.PI / 2;
+    const screwHead = add(cyl(0.085, 0.085, 0.045, 20), brushedMetal, W / 2 - 0.005, 0.95, -0.22);
+    screwHead.rotation.y = Math.PI / 2;
 
-    add(new RoundedBoxGeometry(8.3, 10.1, 0.14, 3, 0.16), bodyMat, 1.35, -0.15, BACK - 0.04);
-    add(new RoundedBoxGeometry(1.15, 0.42, 0.08, 2, 0.14), seamLine, 0.55, 3.85, BACK - 0.11);
-    add(cyl(0.32, 0.32, 0.08, 28), dark, 2.95, 3.85, BACK - 0.09);
-    add(cyl(0.95, 1.05, 0.16, 40), bodyMat, vfX, vfY, BACK - 0.06);
-    add(cyl(0.68, 0.68, 0.14, 36), darkRecess, vfX, vfY, BACK - 0.09);
+    // Rear film door panel + unbranded latch pill + circular film window + conical viewfinder eyepiece
+    const backDoorGeo = scaleGeometryUVs(new RoundedBoxGeometry(8.3, 10.1, 0.14, 3, 0.16), 3.6, 4.4);
+    add(backDoorGeo, bodyMat, 1.35, -0.15, BACK - 0.04);
+    add(new RoundedBoxGeometry(1.18, 0.44, 0.08, 2, 0.14), seamLine, 0.55, 3.85, BACK - 0.11);
+    const latchGeo = scaleGeometryUVs(new RoundedBoxGeometry(1.06, 0.34, 0.09, 2, 0.12), 0.5, 0.2);
+    add(latchGeo, bodyMat, 0.55, 3.85, BACK - 0.125);
+    add(cyl(0.32, 0.32, 0.08, 28), darkRecess, 2.95, 3.85, BACK - 0.09);
+    const rearRimGeo = scaleGeometryUVs(cyl(0.95, 1.05, 0.16, 40), 2.2, 0.3);
+    add(rearRimGeo, bodyMat, vfX, vfY, BACK - 0.06);
+    add(cyl(0.68, 0.52, 0.18, 36), darkRecess, vfX, vfY, BACK - 0.09);
+    add(new THREE.PlaneGeometry(0.42, 0.38), glass, vfX, vfY, BACK - 0.16);
 
     const BASE_RY = 0.42;
     const BASE_RX = 0.05;
@@ -928,15 +1390,17 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       if (shutterAt >= 0) {
         const st = (now - shutterAt) / 1000;
         const press = st < 0.08 ? st / 0.08 : st < 0.22 ? 1 - (st - 0.08) / 0.14 : 0;
-        button.position.z = 0.04 - 0.11 * Math.max(0, press);
+        button.position.z = 0.01 - 0.075 * Math.max(0, press);
         const f = st < 0.06 ? 0 : Math.max(0, 1 - (st - 0.06) / 0.35);
         flashReflectorMat.emissiveIntensity = 3.2 * f;
+        flashFacetMat.emissiveIntensity = 2.6 * f;
         flashLight.intensity = 900 * f;
         recoil = reduced ? 0 : Math.sin(Math.min(1, st / 0.4) * Math.PI) * 0.15;
         if (st > 0.6) {
           shutterAt = -1;
-          button.position.z = 0.04;
+          button.position.z = 0.01;
           flashReflectorMat.emissiveIntensity = 0;
+          flashFacetMat.emissiveIntensity = 0;
           flashLight.intensity = 0;
         }
         busy = true;
@@ -1019,6 +1483,7 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
         const s = mat as THREE.MeshStandardMaterial;
         s.map?.dispose();
         s.bumpMap?.dispose();
+        s.roughnessMap?.dispose();
         mat.dispose();
       });
       envTex.dispose();

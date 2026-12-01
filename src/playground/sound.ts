@@ -102,3 +102,19 @@ export function develop() {
   tone(t, { freq: 880, level: 0.12, attack: 0.01, decay: 1.2 });
   tone(t + 0.12, { freq: 1318.5, level: 0.09, attack: 0.01, decay: 1.4 });
 }
+
+/** Sticker picked up: subtle peel brush + light upward pop. */
+export function stickerPickup() {
+  const c = audio(); if (!c) return;
+  const t = c.currentTime + 0.005;
+  noiseBurst(t, { freq: 2600, q: 1.6, level: 0.14, decay: 0.035 });
+  tone(t, { freq: 340, to: 560, level: 0.08, attack: 0.004, decay: 0.055 });
+}
+
+/** Sticker placed down: soft paper/vinyl pat. */
+export function stickerDrop() {
+  const c = audio(); if (!c) return;
+  const t = c.currentTime + 0.005;
+  noiseBurst(t, { freq: 1650, q: 1.4, level: 0.11, decay: 0.025 });
+  tone(t, { freq: 260, to: 140, level: 0.1, attack: 0.003, decay: 0.055 });
+}

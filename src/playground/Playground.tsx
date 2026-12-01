@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Link } from "react-router";
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import Camera3D, { type CameraHandle } from "./Camera3D";
 import FigmaCursor from "./FigmaCursor";
+import PlaygroundStickers from "./PlaygroundStickers";
 import { PROJECTS, CAMERA_COLORS, type CameraColorId, type PlaygroundProject } from "./projects";
 import { shutter as shutterSound, eject as ejectSound, develop as developSound, isMuted, setMuted } from "./sound";
 import backdrop from "../../Background/example.avif";
@@ -24,6 +25,61 @@ const PHOTO_W = "w-[84px] md:w-[108px] lg:w-[96px] xl:w-[140px] hd:w-[170px] 2xl
 const PHOTO_OVERLAP = "-ml-[12px] lg:-ml-[14px] xl:-ml-[40px] hd:-ml-[50px] 2xl:-ml-[54px]";
 
 type Toast = { id: number; text: string } | null;
+
+const HEADING_WORDS = ["Snap", "my", "work"];
+
+// Interactive spring-bouncing letter on hover
+function SpringLetter({ char, reduce }: { char: string; reduce: boolean }) {
+  const controls = useAnimationControls();
+  const isAnimatingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const triggerSpring = async () => {
+    if (reduce || isAnimatingRef.current) return;
+    isAnimatingRef.current = true;
+    try {
+      // Snappy shrink down
+      await controls.start({
+        scale: 0.74,
+        transition: { duration: 0.1, ease: [0.22, 1, 0.36, 1] },
+      });
+      if (!mountedRef.current) return;
+      // Spring back up to normal size with tactile bounce
+      await controls.start({
+        scale: 1,
+        transition: {
+          type: "spring",
+          stiffness: 440,
+          damping: 11,
+          mass: 0.8,
+        },
+      });
+    } finally {
+      if (mountedRef.current) {
+        isAnimatingRef.current = false;
+      }
+    }
+  };
+
+  return (
+    <motion.span
+      animate={controls}
+      onPointerEnter={triggerSpring}
+      onPointerDown={triggerSpring}
+      className="inline-block cursor-default select-none will-change-transform origin-bottom"
+      style={{ transformOrigin: "bottom center" }}
+    >
+      {char}
+    </motion.span>
+  );
+}
 
 // ---------- an instant photo ----------
 // `covered`: the next photo in the row overlaps this one, so the caption keeps clear of that edge.
@@ -174,6 +230,7 @@ function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number;
 // ---------- page ----------
 export default function Playground() {
   const reduce = useReducedMotion();
+  const mainRef = useRef<HTMLElement>(null);
   const cameraRef = useRef<CameraHandle>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -309,7 +366,7 @@ export default function Playground() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <main className="pg-root relative min-h-[100svh] overflow-hidden">
+    <main ref={mainRef} className="pg-root relative min-h-[100svh] overflow-hidden">
       {/* backdrop: starts blurred, transitions into a clear image; blurs again when a project is open */}
       <motion.div
         aria-hidden="true"
@@ -360,17 +417,56 @@ export default function Playground() {
           initial={reduce ? false : { opacity: 0, y: 12, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ delay: 0.65, duration: 0.45, ease: easeOut }}
-          className="inline-block -rotate-3 bg-[var(--pg-lime)] px-[12px] py-[3px] rounded-[6px] text-[14px] md:text-[16px] font-semibold shadow-[0_4px_10px_rgba(20,40,10,0.15)]"
+          className="relative inline-block -rotate-3 text-[22px] font-bold leading-[1.2] select-none"
+          style={{ filter: "drop-shadow(0 3px 8px rgba(20, 40, 10, 0.16))" }}
         >
-          Playground
+          <span aria-hidden="true" className="invisible whitespace-nowrap">Playground</span>
+          <svg
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+          >
+            <text
+              x="50%"
+              y="50%"
+              dominantBaseline="central"
+              textAnchor="middle"
+              fontSize="22"
+              fontWeight="700"
+              fill="var(--pg-ink)"
+              stroke="var(--pg-lime)"
+              strokeWidth="8"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              paintOrder="stroke"
+              style={{
+                fontFamily: "inherit",
+                letterSpacing: "inherit",
+              }}
+            >
+              Playground
+            </text>
+          </svg>
+          <span className="sr-only">Playground</span>
         </motion.span>
         <motion.h1
+          aria-label="Snap my work"
           initial={reduce ? false : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.76, duration: 0.5, ease: easeOut }}
           className="pg-display mt-[8px] text-[44px] md:text-[clamp(52px,8.4svh,76px)] leading-[1] font-[700] text-[var(--pg-ink)] [text-shadow:0_1px_24px_rgba(255,255,255,0.55)]"
         >
-          Snap my work
+          <span aria-hidden="true">
+            {HEADING_WORDS.map((word, wordIdx) => (
+              <span key={word}>
+                <span className="inline-block whitespace-nowrap">
+                  {word.split("").map((char, charIdx) => (
+                    <SpringLetter key={`${word}-${charIdx}`} char={char} reduce={!!reduce} />
+                  ))}
+                </span>
+                {wordIdx < HEADING_WORDS.length - 1 && " "}
+              </span>
+            ))}
+          </span>
         </motion.h1>
         <motion.p
           initial={reduce ? false : { opacity: 0, y: 14 }}
@@ -494,7 +590,7 @@ export default function Playground() {
           initial={reduce ? false : { opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 1.48, duration: 0.45, ease: easeOut }}
-          className="text-[12px] font-medium text-[var(--pg-ink)] [text-shadow:0_0_10px_rgba(255,255,255,0.8)]"
+          className="text-[12px] font-medium text-[#DAE0CD]"
         >
           {printed.length} of {PROJECTS.length} printed
         </motion.p>
@@ -548,6 +644,8 @@ export default function Playground() {
           );
         })}
       </ol>
+
+      <PlaygroundStickers constraintsRef={mainRef} reduce={!!reduce} />
 
       <AnimatePresence>
         {open && <PhotoDetail key={open.id} p={open} tilt={TILTS[printed.indexOf(open.id) % TILTS.length] ?? 0} onClose={close} />}
