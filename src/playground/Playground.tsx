@@ -45,20 +45,22 @@ function SpringLetter({ char, reduce }: { char: string; reduce: boolean }) {
     if (reduce || isAnimatingRef.current) return;
     isAnimatingRef.current = true;
     try {
-      // Snappy shrink down
+      // Squat down onto the baseline (compress vertically, widen slightly)
       await controls.start({
-        scale: 0.74,
-        transition: { duration: 0.1, ease: [0.22, 1, 0.36, 1] },
+        scaleY: 0.66,
+        scaleX: 1.1,
+        transition: { duration: 0.09, ease: [0.22, 1, 0.36, 1] },
       });
       if (!mountedRef.current) return;
-      // Spring back up to normal size with tactile bounce
+      // Spring upward off the baseline and settle back to normal size
       await controls.start({
-        scale: 1,
+        scaleY: 1,
+        scaleX: 1,
         transition: {
           type: "spring",
-          stiffness: 440,
-          damping: 11,
-          mass: 0.8,
+          stiffness: 460,
+          damping: 12,
+          mass: 0.75,
         },
       });
     } finally {
@@ -73,8 +75,8 @@ function SpringLetter({ char, reduce }: { char: string; reduce: boolean }) {
       animate={controls}
       onPointerEnter={triggerSpring}
       onPointerDown={triggerSpring}
-      className="inline-block cursor-default select-none will-change-transform origin-bottom"
-      style={{ transformOrigin: "bottom center" }}
+      className="inline-block cursor-default select-none will-change-transform"
+      style={{ transformOrigin: "50% 72.5%" }}
     >
       {char}
     </motion.span>

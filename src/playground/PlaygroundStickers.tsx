@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { motion } from "motion/react";
 import flashSvg from "../../Stickers/Flash.svg";
 import flowerSvg from "../../Stickers/Flower.svg";
@@ -11,20 +11,20 @@ type StickerSpec = {
   id: string;
   label: string;
   src: string;
-  pos: CSSProperties;
+  posClass: string;
   rotate: number;
   hoverRotate: number;
   dragRotate: number;
   delay: number;
 };
 
-// Positioned to match Stickers/Example Playground.jpg across desktop viewports.
+// Positioned to match Stickers/Example Mobile.jpg (< md) and Stickers/Example Playground.jpg (md+).
 const STICKERS: StickerSpec[] = [
   {
     id: "flash",
     label: "Lightning sticker",
     src: flashSvg,
-    pos: { left: "calc(50% + 264px)", top: "clamp(68px, 9.2svh, 110px)" },
+    posClass: "left-[calc(50%+60px)] top-[92px] md:left-[calc(50%+264px)] md:top-[clamp(68px,9.2svh,110px)]",
     rotate: 0,
     hoverRotate: 7,
     dragRotate: -6,
@@ -34,7 +34,7 @@ const STICKERS: StickerSpec[] = [
     id: "heart",
     label: "Heart sticker",
     src: heartSvg,
-    pos: { left: "20.1%", top: "37.5%" },
+    posClass: "left-[max(12px,calc(50%-164px))] top-[188px] md:left-[14%] lg:left-[20.1%] md:top-[37.5%]",
     rotate: 8,
     hoverRotate: 14,
     dragRotate: 2,
@@ -44,7 +44,7 @@ const STICKERS: StickerSpec[] = [
     id: "flower",
     label: "Flower sticker",
     src: flowerSvg,
-    pos: { left: "6.5%", top: "52.3%" },
+    posClass: "left-[max(12px,calc(50%-160px))] bottom-[216px] md:bottom-auto md:left-[6.5%] md:top-[52.3%]",
     rotate: 0,
     hoverRotate: -10,
     dragRotate: 8,
@@ -54,7 +54,7 @@ const STICKERS: StickerSpec[] = [
     id: "plane",
     label: "Paper plane sticker",
     src: planeSvg,
-    pos: { right: "14.8%", top: "31.9%" },
+    posClass: "hidden md:block right-[14.8%] top-[31.9%]",
     rotate: 0,
     hoverRotate: 8,
     dragRotate: -5,
@@ -64,7 +64,7 @@ const STICKERS: StickerSpec[] = [
     id: "star",
     label: "Star sticker",
     src: starSvg,
-    pos: { right: "21%", bottom: "24.3%" },
+    posClass: "left-[min(294px,calc(100%-60px))] bottom-[114px] md:left-auto md:right-[21%] md:bottom-[24.3%]",
     rotate: 8,
     hoverRotate: 16,
     dragRotate: -4,
@@ -131,8 +131,8 @@ function DraggableSticker({ sticker, zIndex, constraintsRef, reduce, onBringToFr
       data-cursor-label={dragging ? undefined : "Drag me"}
       aria-label={`${sticker.label}, draggable`}
       role="img"
-      style={{ ...sticker.pos, zIndex }}
-      className="pointer-events-auto absolute size-[72px] touch-none select-none cursor-grab active:cursor-grabbing"
+      style={{ zIndex }}
+      className={`pointer-events-auto absolute size-[48px] md:size-[72px] touch-none select-none cursor-grab active:cursor-grabbing ${sticker.posClass}`}
     >
       <motion.div
         initial={reduce ? false : { opacity: 0, scale: 0.6, rotate: sticker.rotate - 10 }}
@@ -176,7 +176,7 @@ export default function PlaygroundStickers({
   };
 
   return (
-    <div aria-label="Decorative draggable stickers" className="hidden lg:block pointer-events-none absolute inset-0 z-40">
+    <div aria-label="Decorative draggable stickers" className="pointer-events-none absolute inset-0 z-40">
       {STICKERS.map((sticker) => (
         <DraggableSticker
           key={sticker.id}
