@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { motion, useScroll, useTransform } from "motion/react";
 import { gallery, manrope, Reveal, Contact, CustomCursor, useMediaQuery } from "./App";
+import { MockupTapHint } from "./TouchHints";
 import { TextAnimate } from "./components/magicui/text-animate";
 
 import imgHero from "@/imports/fincube/hero.webp";
@@ -178,6 +179,7 @@ function HeroShowcase({ color, grayscale }: { color: string; grayscale: string }
           className="absolute inset-0 w-full h-full object-cover pointer-events-none"
         />
       )}
+      <MockupTapHint targetRef={ref} />
     </div>
   );
 }
@@ -216,7 +218,7 @@ export default function CaseStudyFincube() {
           <Meta label="Services" value="UI/UX design" />
           <div className="flex gap-[60px] md:gap-[120px]">
             <Meta label="Type" value="Finance, Mobile App" />
-            <Meta label="Release" value="October 2025" />
+            <Meta label="Release" value="October 2024" />
           </div>
         </div>
 

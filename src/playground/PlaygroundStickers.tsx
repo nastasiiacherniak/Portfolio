@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { motion } from "motion/react";
 import flashSvg from "../../Stickers/Flash.svg";
 import flowerSvg from "../../Stickers/Flower.svg";
@@ -72,15 +72,30 @@ const STICKERS: StickerSpec[] = [
   },
 ];
 
+const DRAG_SESSION_KEY = "pg-sticker-dragged";
+const HINT_STICKER_ID = "heart";
+
 type DraggableStickerProps = {
   sticker: StickerSpec;
   zIndex: number;
   constraintsRef: RefObject<HTMLElement | null>;
   reduce: boolean;
-  onBringToFront: (id: string) => void;
+  hintActive: boolean;
+  onHintTargetEntered?: () => void;
+  onHintComplete?: () => void;
+  onInteract: (id: string) => void;
 };
 
-function DraggableSticker({ sticker, zIndex, constraintsRef, reduce, onBringToFront }: DraggableStickerProps) {
+function DraggableSticker({
+  sticker,
+  zIndex,
+  constraintsRef,
+  reduce,
+  hintActive,
+  onHintTargetEntered,
+  onHintComplete,
+  onInteract,
+}: DraggableStickerProps) {
   const [entered, setEntered] = useState(reduce);
   const [hovered, setHovered] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -92,19 +107,26 @@ function DraggableSticker({ sticker, zIndex, constraintsRef, reduce, onBringToFr
         y: reduce ? 0 : -6,
         rotate: reduce ? sticker.rotate : sticker.dragRotate,
       }
-    : hovered
+    : hintActive
       ? {
           opacity: 1,
-          scale: reduce ? 1.02 : 1.08,
-          y: reduce ? 0 : -3,
-          rotate: reduce ? sticker.rotate : sticker.hoverRotate,
+          scale: [1, 1.06, 1.06, 1],
+          y: [0, -3, -3, 0],
+          rotate: [sticker.rotate, sticker.rotate - 6, sticker.rotate + 6, sticker.rotate],
         }
-      : {
-          opacity: 1,
-          scale: 1,
-          y: 0,
-          rotate: sticker.rotate,
-        };
+      : hovered
+        ? {
+            opacity: 1,
+            scale: reduce ? 1.02 : 1.08,
+            y: reduce ? 0 : -3,
+            rotate: reduce ? sticker.rotate : sticker.hoverRotate,
+          }
+        : {
+            opacity: 1,
+            scale: 1,
+            y: 0,
+            rotate: sticker.rotate,
+          };
 
   return (
     <motion.div
@@ -112,7 +134,8 @@ function DraggableSticker({ sticker, zIndex, constraintsRef, reduce, onBringToFr
       dragConstraints={constraintsRef}
       dragElastic={0.08}
       dragMomentum={false}
-      onPointerDown={() => onBringToFront(sticker.id)}
+      onPointerDown={() => onInteract(sticker.id)}
+      onTouchStart={() => onInteract(sticker.id)}
       onPointerEnter={() => {
         setEntered(true);
         setHovered(true);
@@ -121,7 +144,7 @@ function DraggableSticker({ sticker, zIndex, constraintsRef, reduce, onBringToFr
       onDragStart={() => {
         setEntered(true);
         setDragging(true);
-        onBringToFront(sticker.id);
+        onInteract(sticker.id);
         stickerPickup();
       }}
       onDragEnd={() => {
@@ -138,20 +161,31 @@ function DraggableSticker({ sticker, zIndex, constraintsRef, reduce, onBringToFr
         initial={reduce ? false : { opacity: 0, scale: 0.6, rotate: sticker.rotate - 10 }}
         animate={visualState}
         onAnimationComplete={() => {
-          if (!entered) setEntered(true);
+          if (!entered) {
+            setEntered(true);
+            onHintTargetEntered?.();
+          } else if (hintActive) {
+            onHintComplete?.();
+          }
         }}
         transition={
-          entered
-            ? { type: "spring", stiffness: 360, damping: 20, mass: 0.72 }
-            : {
-                delay: sticker.delay,
-                opacity: { delay: sticker.delay, duration: 0.35, ease: [0.22, 1, 0.36, 1] },
-                scale: { delay: sticker.delay, type: "spring", stiffness: 320, damping: 20 },
-                rotate: { delay: sticker.delay, type: "spring", stiffness: 320, damping: 20 },
-              }
+          hintActive
+            ? { duration: 1.2, ease: "easeInOut" }
+            : entered
+              ? { type: "spring", stiffness: 360, damping: 20, mass: 0.72 }
+              : {
+                  delay: sticker.delay,
+                  opacity: { delay: sticker.delay, duration: 0.35, ease: [0.22, 1, 0.36, 1] },
+                  scale: { delay: sticker.delay, type: "spring", stiffness: 320, damping: 20 },
+                  rotate: { delay: sticker.delay, type: "spring", stiffness: 320, damping: 20 },
+                }
         }
         style={{
-          filter: dragging ? "drop-shadow(0 14px 20px rgba(20, 40, 10, 0.24))" : "none",
+          filter: dragging
+            ? "drop-shadow(0 14px 20px rgba(20, 40, 10, 0.24))"
+            : hintActive
+              ? "drop-shadow(0 8px 14px rgba(20, 40, 10, 0.2))"
+              : "none",
           transition: "filter 0.18s ease-out",
         }}
         className="w-full h-full will-change-transform"
@@ -170,23 +204,73 @@ export default function PlaygroundStickers({
   reduce: boolean;
 }) {
   const [order, setOrder] = useState<string[]>(() => STICKERS.map((s) => s.id));
+  const [hintActive, setHintActive] = useState(false);
+  const dismissedRef = useRef(false);
+  const hintTimerRef = useRef<number | null>(null);
 
-  const bringToFront = (id: string) => {
+  const isTouchOrMobile = useCallback(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 768px), (hover: none)").matches,
+    []
+  );
+
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(DRAG_SESSION_KEY) === "1") {
+        dismissedRef.current = true;
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    return () => {
+      if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
+    };
+  }, []);
+
+  const scheduleHint = useCallback(() => {
+    if (reduce || dismissedRef.current || !isTouchOrMobile() || hintTimerRef.current !== null) return;
+    hintTimerRef.current = window.setTimeout(() => {
+      hintTimerRef.current = null;
+      if (!dismissedRef.current && isTouchOrMobile()) {
+        setHintActive(true);
+      }
+    }, 1000);
+  }, [reduce, isTouchOrMobile]);
+
+  const handleInteract = useCallback((id: string) => {
     setOrder((prev) => (prev[prev.length - 1] === id ? prev : [...prev.filter((x) => x !== id), id]));
-  };
+    if (!dismissedRef.current) {
+      dismissedRef.current = true;
+      if (hintTimerRef.current !== null) {
+        window.clearTimeout(hintTimerRef.current);
+        hintTimerRef.current = null;
+      }
+      setHintActive(false);
+      try {
+        sessionStorage.setItem(DRAG_SESSION_KEY, "1");
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+  }, []);
 
   return (
     <div aria-label="Decorative draggable stickers" className="pointer-events-none absolute inset-0 z-40">
-      {STICKERS.map((sticker) => (
-        <DraggableSticker
-          key={sticker.id}
-          sticker={sticker}
-          zIndex={order.indexOf(sticker.id) + 1}
-          constraintsRef={constraintsRef}
-          reduce={reduce}
-          onBringToFront={bringToFront}
-        />
-      ))}
+      {STICKERS.map((sticker) => {
+        const isHintTarget = sticker.id === HINT_STICKER_ID;
+        return (
+          <DraggableSticker
+            key={sticker.id}
+            sticker={sticker}
+            zIndex={order.indexOf(sticker.id) + 1}
+            constraintsRef={constraintsRef}
+            reduce={reduce}
+            hintActive={isHintTarget && hintActive}
+            onHintTargetEntered={isHintTarget ? scheduleHint : undefined}
+            onHintComplete={isHintTarget ? () => setHintActive(false) : undefined}
+            onInteract={handleInteract}
+          />
+        );
+      })}
     </div>
   );
 }

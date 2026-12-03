@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { motion, useScroll, useTransform } from "motion/react";
 import { gallery, manrope, Reveal, Contact, CustomCursor, useMediaQuery } from "./App";
+import { ApproachVideo } from "./TouchHints";
 import { TextAnimate } from "./components/magicui/text-animate";
 
 import imgHero from "@/imports/jukrassic/hero.webp";
@@ -79,39 +80,6 @@ function RineskReveal({ src }: { src: string }) {
         />
       </motion.div>
     </div>
-  );
-}
-
-// Desktop: click-to-play (no autoplay) with the custom cursor showing a play icon while paused and a
-// pause icon while playing. Tablet/mobile: the video autoplays (muted, looped) since there's no cursor.
-// Desktop (real pointer, no touch): click-to-play with the custom cursor showing play/pause. Touch
-// devices (phones AND tablets, including iPad even in desktop mode where media queries lie) autoplay
-// muted/looped — detected via navigator.maxTouchPoints. Optional poster previews the video unplayed.
-function HoverVideo({ src, poster, className }: { src: string; poster?: string; className?: string }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const [isTouch] = useState(() => typeof navigator !== "undefined" && (navigator.maxTouchPoints > 0 || "ontouchstart" in window));
-  const [playing, setPlaying] = useState(false);
-  const toggle = () => {
-    const v = ref.current;
-    if (!v) return;
-    if (v.paused) v.play(); else v.pause();
-  };
-  return (
-    <video
-      ref={ref}
-      src={src}
-      poster={poster}
-      muted
-      loop
-      playsInline
-      preload="metadata"
-      autoPlay={isTouch}
-      data-cursor={isTouch ? undefined : (playing ? "pause" : "play")}
-      onClick={toggle}
-      onPlay={() => setPlaying(true)}
-      onPause={() => setPlaying(false)}
-      className={className}
-    />
   );
 }
 
@@ -244,7 +212,7 @@ export default function CaseStudyJukrassic() {
         </SectionHead>
 
         <Reveal>
-          <HoverVideo src={vidApproach} poster={imgApproachPoster} className="w-full mt-[60px] md:mt-[100px] block cursor-pointer" />
+          <ApproachVideo src={vidApproach} poster={imgApproachPoster} className="w-full mt-[60px] md:mt-[100px]" />
         </Reveal>
 
         <div className="grid md:grid-cols-2 gap-[24px] items-start mt-[40px] md:mt-[80px] lg:mt-[120px]">
