@@ -64,7 +64,7 @@ const STICKERS: StickerSpec[] = [
     id: "star",
     label: "Star sticker",
     src: starSvg,
-    posClass: "left-[min(294px,calc(100%-60px))] bottom-[114px] md:left-auto md:right-[21%] md:bottom-[24.3%]",
+    posClass: "left-[min(calc(50%+126px),calc(100%-56px))] bottom-[114px] md:left-auto md:right-[21%] md:bottom-[24.3%]",
     rotate: 8,
     hoverRotate: 16,
     dragRotate: -4,

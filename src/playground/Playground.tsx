@@ -615,8 +615,8 @@ export default function Playground() {
         </div>
       )}
 
-      {/* printed photos: a fanned row in the bottom-left corner; the hovered one comes to the front */}
-      <ol aria-label="Printed projects" className="absolute z-20 left-4 md:left-[24px] lg:left-[16px] xl:left-[32px] bottom-[16px] md:bottom-[28px] flex items-end">
+      {/* printed photos: centered on mobile, fanned row in the bottom-left corner on tablet/desktop */}
+      <ol aria-label="Printed projects" className="absolute z-20 left-1/2 -translate-x-1/2 md:left-[24px] md:translate-x-0 lg:left-[16px] xl:left-[32px] bottom-[16px] md:bottom-[28px] flex items-end">
         {printed.map((id, i) => {
           const p = PROJECTS.find((x) => x.id === id)!;
           const tilt = TILTS[i % TILTS.length];

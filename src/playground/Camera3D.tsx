@@ -97,8 +97,8 @@ function bodySurfaceTextures() {
     // Subtle stippled micro-grain centered around mid-grey
     const grain = (n1 + n2) * 0.5 - 0.5;
     const bVal = Math.max(0, Math.min(255, Math.round(128 + grain * 84)));
-    // Roughness map modulates 0.52..0.64 range when material roughness = 1.0
-    const rVal = Math.max(0, Math.min(255, Math.round(146 + grain * 28)));
+    // Modulates roughness: 0.58 * (0.91..1.0) => ~0.53..0.58 bead-blasted matte ABS
+    const rVal = Math.max(0, Math.min(255, Math.round(242 + grain * 24)));
     const p = i * 4;
     bImg.data[p] = bImg.data[p + 1] = bImg.data[p + 2] = bVal;
     bImg.data[p + 3] = 255;
@@ -110,12 +110,12 @@ function bodySurfaceTextures() {
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
   bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(0.45, 0.45);
+  bumpMap.repeat.set(0.55, 0.55);
   bumpMap.anisotropy = 4;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(0.45, 0.45);
+  roughnessMap.repeat.set(0.55, 0.55);
   roughnessMap.anisotropy = 4;
 
   return { bumpMap, roughnessMap };
@@ -243,7 +243,7 @@ function gripTextures() {
   for (let i = 0; i < w * h; i++) {
     const grain = (rand() + rand()) * 0.5 - 0.5;
     const bVal = Math.max(0, Math.min(255, Math.round(212 + grain * 26)));
-    const rVal = Math.max(0, Math.min(255, Math.round(148 + grain * 26)));
+    const rVal = Math.max(0, Math.min(255, Math.round(242 + grain * 24)));
     const p = i * 4;
     bImg.data[p] = bImg.data[p + 1] = bImg.data[p + 2] = bVal;
     bImg.data[p + 3] = 255;
@@ -768,11 +768,12 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     const bodyMat = new THREE.MeshPhysicalMaterial({
       color: bodyColor.clone(),
       bumpMap: bodyBump,
-      bumpScale: 0.015,
+      bumpScale: 0.0015,
       roughnessMap: bodyRough,
-      roughness: 1.0,
-      clearcoat: 0.06,
-      clearcoatRoughness: 0.62,
+      roughness: 0.58,
+      metalness: 0.02,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.65,
       envMapIntensity: 0.36,
     });
     const { map: gripMap, bumpMap: gripBump, roughnessMap: gripRough } = gripTextures();
@@ -782,10 +783,11 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       bumpMap: gripBump,
       bumpScale: 0.085,
       roughnessMap: gripRough,
-      roughness: 1.0,
-      clearcoat: 0.05,
+      roughness: 0.58,
+      metalness: 0.02,
+      clearcoat: 0.08,
       clearcoatRoughness: 0.65,
-      envMapIntensity: 0.34,
+      envMapIntensity: 0.36,
     });
     const dark = new THREE.MeshStandardMaterial({ color: 0x18181c, roughness: 0.44, envMapIntensity: 0.55 });
     const darkRecess = new THREE.MeshStandardMaterial({ color: 0x0d0d10, roughness: 0.64, envMapIntensity: 0.28 });
@@ -1095,39 +1097,39 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     const gripGeo = buildGripGeometry(H);
     add(gripGeo, gripMat, gripX, 0, gripZ);
 
-    // ---- shutter button (sculpted collar + dark beveled well + gently crowned shutter cap) ----
+    // ---- shutter button (nearly flush with the grip's angled cap + thin recessed shadow gap) ----
     const btnGroup = new THREE.Group();
     btnGroup.position.set(gripX, 1.38, gripZ + 2.824);
     btnGroup.rotation.x = -0.674;
     model.add(btnGroup);
 
-    // Molded body-colored shoulder collar framing the shutter well
+    // Molded body-colored shoulder collar framing a thin ~0.3mm recessed gap
     const collarPts = [
-      new THREE.Vector2(1.06, -0.10),
-      new THREE.Vector2(1.01, -0.02),
-      new THREE.Vector2(0.92, 0.025),
-      new THREE.Vector2(0.86, 0.025),
-      new THREE.Vector2(0.84, -0.08),
+      new THREE.Vector2(1.04, -0.09),
+      new THREE.Vector2(0.99, -0.015),
+      new THREE.Vector2(0.90, 0.012),
+      new THREE.Vector2(0.84, 0.010),
+      new THREE.Vector2(0.835, -0.028),
     ];
     const collarGeo = scaleGeometryUVs(new THREE.LatheGeometry(collarPts, 64), 1.8, 1.8);
     collarGeo.rotateX(Math.PI / 2);
     add(collarGeo, bodyMat, 0, 0, 0, btnGroup);
 
-    // Deep dark circular pocket recess around the shutter button
-    add(cyl(0.85, 0.85, 0.14, 48), darkRecess, 0, 0, -0.055, btnGroup);
+    // Subtle shadowed recess backing inside the hairline gap (replaces thick black ring)
+    add(cyl(0.835, 0.835, 0.02, 48), darkRecess, 0, 0, -0.022, btnGroup);
 
-    // Sculpted circular shutter button cap with rounded chamfer & gentle convex crown
+    // Nearly flush shutter button cap (~0.5mm subtle rise with soft edge bevel)
     const btnCapPts = [
-      new THREE.Vector2(0.80, -0.06),
-      new THREE.Vector2(0.80, 0.03),
-      new THREE.Vector2(0.77, 0.052),
-      new THREE.Vector2(0.68, 0.064),
-      new THREE.Vector2(0.40, 0.078),
-      new THREE.Vector2(0.0, 0.083),
+      new THREE.Vector2(0.802, -0.024),
+      new THREE.Vector2(0.802, 0.008),
+      new THREE.Vector2(0.77, 0.018),
+      new THREE.Vector2(0.66, 0.025),
+      new THREE.Vector2(0.36, 0.029),
+      new THREE.Vector2(0.0, 0.031),
     ];
     const btnCapGeo = scaleGeometryUVs(new THREE.LatheGeometry(btnCapPts, 64), 1.4, 1.4);
     btnCapGeo.rotateX(Math.PI / 2);
-    const button = add(btnCapGeo, bodyMat, 0, 0, 0.01, btnGroup);
+    const button = add(btnCapGeo, bodyMat, 0, 0, 0, btnGroup);
 
     // ---- stepped 4-part lens barrel ----
     const lens = new THREE.Group();
@@ -1161,69 +1163,120 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     add(trimCollarGeo, bodyMat, 0, 0, 2.1, lens);
     overlay(add(new THREE.RingGeometry(3.59, 4.01, 96), seam, 0, 0, 2.225, lens));
 
-    // 4. Front black lens barrel + ribbed faceplate
-    add(cyl(3.58, 3.6, 0.74), dark, 0, 0, 2.58, lens);
-    add(new THREE.CircleGeometry(3.55, 96), lensFace, 0, 0, 2.955, lens);
+    // 4. Front black lens barrel (hollowed for the deep center tunnel & left sensor pill) + ribbed faceplate
+    const barrelOuterShape = new THREE.Shape();
+    barrelOuterShape.absarc(0, 0, 3.59, 0, Math.PI * 2, false);
+    barrelOuterShape.holes.push(cwRoundedHole(0, 0.02, 1.44, 1.30, 0.22));
+    barrelOuterShape.holes.push(cwRoundedHole(-2.1, 0, 0.64, 1.18, 0.32));
+    const frontBarrelGeo = new THREE.ExtrudeGeometry(barrelOuterShape, {
+      depth: 0.74,
+      bevelEnabled: false,
+      curveSegments: 64,
+    });
+    add(frontBarrelGeo, dark, 0, 0, 2.21, lens);
+
+    const facePlateShape = new THREE.Shape();
+    facePlateShape.absarc(0, 0, 3.55, 0, Math.PI * 2, false);
+    facePlateShape.holes.push(cwRoundedHole(0, 0.02, 1.44, 1.30, 0.22));
+    facePlateShape.holes.push(cwRoundedHole(-2.1, 0, 0.64, 1.18, 0.32));
+    const facePlateGeo = new THREE.ShapeGeometry(facePlateShape, 64);
+    // Planar UVs matching lensFaceTextures()
+    const fpPos = facePlateGeo.getAttribute("position");
+    const fpUv = facePlateGeo.getAttribute("uv");
+    for (let i = 0; i < fpPos.count; i++) {
+      fpUv.setXY(i, 0.5 + (fpPos.getX(i) / 3.55) * 0.49, 0.5 + (fpPos.getY(i) / 3.55) * 0.49);
+    }
+    fpUv.needsUpdate = true;
+    add(facePlateGeo, lensFace, 0, 0, 2.955, lens);
     overlay(add(new THREE.RingGeometry(3.5, 3.57, 96), seam, 0, 0, 2.96, lens));
 
-    // Center recessed circular lens well + hollow rounded-square hood + stepped circular glass optic
-    add(cyl(1.4, 1.4, 0.04, 64), darkRecess, 0, 0, 2.94, lens);
-    overlay(add(new THREE.RingGeometry(1.36, 1.41, 64), seam, 0, 0, 2.965, lens));
-    const lensHoodShape = asymmetricRoundedRect(1.64, 1.48, 0.24, 0.24, 0.24, 0.24);
-    lensHoodShape.holes.push(cwRoundedHole(0, 0, 1.24, 1.1, 0.14));
-    const lensHoodGeo = new THREE.ExtrudeGeometry(lensHoodShape, {
-      depth: 0.15,
-      bevelEnabled: true,
-      bevelThickness: 0.035,
-      bevelSize: 0.035,
-      bevelSegments: 3,
-      curveSegments: 16,
+    // Deep multi-stepped squircle lens tunnel receding inward into the barrel + glossy inner glass
+    const makeSteppedFrame = (
+      outerW: number,
+      outerH: number,
+      outerR: number,
+      innerW: number,
+      innerH: number,
+      innerR: number,
+      depth: number,
+      bevel: number
+    ) => {
+      const s = asymmetricRoundedRect(outerW, outerH, outerR, outerR, outerR, outerR);
+      s.holes.push(cwRoundedHole(0, 0, innerW, innerH, innerR));
+      return new THREE.ExtrudeGeometry(s, {
+        depth,
+        bevelEnabled: bevel > 0,
+        bevelThickness: bevel,
+        bevelSize: bevel,
+        bevelSegments: bevel > 0 ? 3 : 1,
+        curveSegments: 16,
+      });
+    };
+
+    // Step 1: outer beveled mouth rim flush with ribbed faceplate
+    add(makeSteppedFrame(1.64, 1.48, 0.24, 1.34, 1.20, 0.18, 0.14, 0.025), dark, 0, 0.02, 2.86, lens);
+    // Step 2: mid inner matte stepped frame
+    add(makeSteppedFrame(1.44, 1.30, 0.20, 1.12, 1.00, 0.15, 0.22, 0.015), darkRecess, 0, 0.02, 2.64, lens);
+    // Step 3: deep inner matte stepped frame
+    add(makeSteppedFrame(1.20, 1.08, 0.16, 0.88, 0.80, 0.12, 0.22, 0.012), darkRecess, 0, 0.02, 2.42, lens);
+    // Deep matte shaft floor + inner circular lens baffle collar
+    add(new RoundedBoxGeometry(1.16, 1.04, 0.06, 2, 0.12), darkRecess, 0, 0.02, 2.30, lens);
+    add(cyl(0.47, 0.49, 0.08, 40), dark, 0, 0.02, 2.36, lens);
+
+    // Convex high-gloss dark glass lens at the bottom of the deep recessed shaft
+    const innerLensGlass = new THREE.MeshPhysicalMaterial({
+      color: 0x070d16,
+      roughness: 0.05,
+      metalness: 0.1,
+      ior: 1.52,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 2.3,
     });
-    add(lensHoodGeo, gloss, 0, 0.02, 2.92, lens);
-    add(new RoundedBoxGeometry(1.26, 1.12, 0.06, 2, 0.12), darkRecess, 0, 0.02, 2.91, lens);
-    // Concentric inner lens baffle rings
-    add(cyl(0.50, 0.52, 0.08, 36), dark, 0, 0.02, 2.95, lens);
-    add(cyl(0.42, 0.44, 0.04, 32), darkRecess, 0, 0.02, 2.97, lens);
     const opticDome = add(
-      new THREE.SphereGeometry(0.41, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.42),
-      lensGlass,
+      new THREE.SphereGeometry(0.44, 36, 24, 0, Math.PI * 2, 0, Math.PI * 0.44),
+      innerLensGlass,
       0,
       0.02,
-      2.65,
+      2.22,
       lens
     );
     opticDome.rotation.x = Math.PI / 2;
-    const lensWindowMat = new THREE.MeshPhysicalMaterial({
-      color: 0x162230,
-      roughness: 0.03,
-      metalness: 0.25,
-      clearcoat: 1,
-      transparent: true,
-      opacity: 0.34,
-      envMapIntensity: 1.85,
-    });
-    overlay(add(new THREE.PlaneGeometry(1.16, 1.02), lensWindowMat, 0, 0.02, 3.065, lens));
-    const glint = overlay(add(new THREE.PlaneGeometry(0.08, 0.48), highlight, -0.22, 0.12, 3.075, lens));
+    const glint = overlay(add(new THREE.PlaneGeometry(0.06, 0.34), highlight, -0.14, 0.10, 2.66, lens));
     glint.rotation.z = -0.52;
-    overlay(add(new THREE.CircleGeometry(0.055, 16), highlight, 0.14, 0.12, 3.075, lens));
+    overlay(add(new THREE.CircleGeometry(0.04, 16), highlight, 0.11, 0.11, 2.66, lens));
 
     // Circular window on the lens displaying the project being printed (with glossy glass cover)
     add(cyl(0.61, 0.61, 0.06, 48), darkRecess, 2.04, 0.02, 2.95, lens);
     add(new THREE.CircleGeometry(0.54, 48), previewMat, 2.04, 0.02, 2.985, lens);
     overlay(add(new THREE.CircleGeometry(0.54, 48), previewGlass, 2.04, 0.02, 2.995, lens));
 
-    // Dual light sensor holes inside a vertical pill recess (left side)
-    const sensorPillGeo = new THREE.ExtrudeGeometry(stadiumShape(0.66, 1.2), {
-      depth: 0.05,
-      bevelEnabled: false,
+    // Vertical pill-shaped sensor recess housing two dark glossy sensor lenses (left side)
+    const sensorWallShape = stadiumShape(0.70, 1.24);
+    sensorWallShape.holes.push(cwRoundedHole(0, 0, 0.56, 1.10, 0.28));
+    const sensorWallGeo = new THREE.ExtrudeGeometry(sensorWallShape, {
+      depth: 0.14,
+      bevelEnabled: true,
+      bevelThickness: 0.015,
+      bevelSize: 0.015,
+      bevelSegments: 2,
       curveSegments: 16,
     });
-    add(sensorPillGeo, darkRecess, -2.1, 0, 2.93, lens);
-    add(cyl(0.24, 0.24, 0.06, 32), dark, -2.1, 0.24, 2.95, lens);
-    add(cyl(0.16, 0.16, 0.08, 32), lensGlass, -2.1, 0.24, 2.96, lens);
-    overlay(add(new THREE.CircleGeometry(0.045, 12), highlight, -2.06, 0.28, 3.005, lens));
-    add(cyl(0.24, 0.24, 0.06, 32), dark, -2.1, -0.24, 2.95, lens);
-    add(cyl(0.15, 0.15, 0.07, 32), darkRecess, -2.1, -0.24, 2.955, lens);
+    add(sensorWallGeo, darkRecess, -2.1, 0, 2.82, lens);
+    add(new THREE.ExtrudeGeometry(stadiumShape(0.64, 1.18), { depth: 0.04, bevelEnabled: false, curveSegments: 16 }), darkRecess, -2.1, 0, 2.79, lens);
+    for (const sy of [0.25, -0.25]) {
+      add(cyl(0.21, 0.22, 0.05, 32), dark, -2.1, sy, 2.85, lens);
+      const sensorDome = add(
+        new THREE.SphereGeometry(0.16, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.42),
+        innerLensGlass,
+        -2.1,
+        sy,
+        2.77,
+        lens
+      );
+      sensorDome.rotation.x = Math.PI / 2;
+      overlay(add(new THREE.CircleGeometry(0.032, 12), highlight, -2.06, sy + 0.04, 2.935, lens));
+    }
 
     // Curved arc mode/filter switch mount in the lower-right quadrant
     const arcStart = (-62 * Math.PI) / 180;
@@ -1390,7 +1443,7 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       if (shutterAt >= 0) {
         const st = (now - shutterAt) / 1000;
         const press = st < 0.08 ? st / 0.08 : st < 0.22 ? 1 - (st - 0.08) / 0.14 : 0;
-        button.position.z = 0.01 - 0.075 * Math.max(0, press);
+        button.position.z = -0.035 * Math.max(0, press);
         const f = st < 0.06 ? 0 : Math.max(0, 1 - (st - 0.06) / 0.35);
         flashReflectorMat.emissiveIntensity = 3.2 * f;
         flashFacetMat.emissiveIntensity = 2.6 * f;
@@ -1398,7 +1451,7 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
         recoil = reduced ? 0 : Math.sin(Math.min(1, st / 0.4) * Math.PI) * 0.15;
         if (st > 0.6) {
           shutterAt = -1;
-          button.position.z = 0.01;
+          button.position.z = 0;
           flashReflectorMat.emissiveIntensity = 0;
           flashFacetMat.emissiveIntensity = 0;
           flashLight.intensity = 0;
