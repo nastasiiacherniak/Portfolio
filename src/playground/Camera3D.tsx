@@ -737,6 +737,7 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.display = "block";
+    renderer.domElement.style.pointerEvents = "inherit"; // the host decides (model hit only)
     host.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -1365,6 +1366,9 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       if (h) host.dataset.cursorLabel = activateLabel;
       else delete host.dataset.cursorLabel;
       host.style.cursor = h ? "pointer" : "";
+      // Only the model itself catches the pointer; the transparent rest of the canvas lets it through
+      // to photos lying underneath.
+      host.style.pointerEvents = h ? "auto" : "none";
       softKick();
     };
     // Store raw pointer position; the expensive raycaster hit-test runs once per
@@ -1385,11 +1389,18 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
     window.addEventListener("pointermove", onPointer, { passive: true });
     const onLeave = () => setHovered(false);
     document.documentElement.addEventListener("pointerleave", onLeave);
+    // Click (or tap: touch never hovers, so the canvas stays click-through) on the model: snap. A photo
+    // lying under the camera doesn't get the click; controls drawn above the camera keep theirs.
     const onClick = (e: MouseEvent) => {
-      if (pausedRef.current) return;
-      if (activateRef.current && hitTest(e.clientX, e.clientY)) activateRef.current();
+      if (pausedRef.current || !activateRef.current) return;
+      const t = e.target as Element | null;
+      const below = (!!t && host.contains(t)) || t?.tagName === "MAIN" || !!t?.closest?.("[data-below-camera]");
+      if (!below || !hitTest(e.clientX, e.clientY)) return;
+      if (!t || !host.contains(t)) { e.preventDefault(); e.stopPropagation(); }
+      activateRef.current();
     };
-    host.addEventListener("click", onClick);
+    host.style.pointerEvents = "none";
+    window.addEventListener("click", onClick, true);
 
     const resize = () => {
       const w = host.clientWidth || 1;
@@ -1521,7 +1532,7 @@ const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
       ro.disconnect();
       window.removeEventListener("pointermove", onPointer);
       document.documentElement.removeEventListener("pointerleave", onLeave);
-      host.removeEventListener("click", onClick);
+      window.removeEventListener("click", onClick, true);
       document.removeEventListener("visibilitychange", onVis);
       delete host.dataset.cursorLabel;
       const geos = new Set<THREE.BufferGeometry>();

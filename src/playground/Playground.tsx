@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { Link } from "react-router";
 import { AnimatePresence, MotionConfig, motion, useAnimationControls, useReducedMotion } from "motion/react";
 import Camera3D, { type CameraHandle } from "./Camera3D";
 import FigmaCursor from "./FigmaCursor";
 import PlaygroundStickers from "./PlaygroundStickers";
 import { PROJECTS, CAMERA_COLORS, type CameraColorId, type PlaygroundProject } from "./projects";
-import { shutter as shutterSound, eject as ejectSound, develop as developSound, isMuted, setMuted } from "./sound";
+import { shutter as shutterSound, eject as ejectSound, develop as developSound, stickerPickup, stickerDrop, isMuted, setMuted } from "./sound";
+import dragDots from "../../Isons_svg/re-order-dots-horizontal-16-regular.svg";
 import backdrop from "../../Background/example.avif";
 import "./playground.css";
 
@@ -13,8 +14,9 @@ import "./playground.css";
  * (the button, or a click on the camera itself) prints the next project as an instant photo that slides
  * out of the camera, develops, and joins a fanned row in the bottom-left corner. Opening a photo zooms
  * it to the centre over a blurred scene, with the project image on the left and its story (Project
- * Info / Approach / Results) on the right. The page uses its own Figma-style cursor, which names the
- * control under the pointer. */
+ * Info / Approach / Results) on the right. Each printed photo has a tab with a drag handle, so it can be
+ * moved anywhere on the page. The page uses its own Figma-style cursor, which names the control under
+ * the pointer. */
 
 const TILTS = [-6, 4, -3, 5]; // each photo's resting angle in the row
 const EJECT_MS = 1100;
@@ -99,6 +101,238 @@ function PhotoFace({ p, developing, compact, covered }: { p: PlaygroundProject; 
   );
 }
 
+// ---------- a printed photo ----------
+// The photo sits in the row until it's moved by the drag handle on its tab (pointer drag, or focus the
+// handle and use the arrow keys). A moved photo leaves the row (the others close the gap), keeps its
+// place on the page when the row shifts or the window resizes, and always stays inside the page.
+const EDGE = 6; // px kept between a moved photo and the page edge
+const TAB_ROOM = 44; // px above the card for its tab (and hover lift), so the handle can't be pushed off the top
+
+type PhotoSlotProps = {
+  p: PlaygroundProject;
+  tilt: number;
+  z: number;
+  isOpen: boolean;
+  developing: boolean;
+  covered: boolean;
+  free: boolean; // moved out of the row
+  lead: boolean; // first photo still in the row (no overlap margin)
+  reduce: boolean;
+  boundsRef: RefObject<HTMLElement | null>;
+  cardRef: (el: HTMLButtonElement | null) => void;
+  onOpen: () => void;
+  onLift: () => void;
+};
+
+function PhotoSlot({ p, tilt, z, isOpen, developing, covered, free, lead, reduce, boundsRef, cardRef, onOpen, onLift }: PhotoSlotProps) {
+  const liRef = useRef<HTMLLIElement>(null);
+  const offset = useRef({ x: 0, y: 0 }); // how far the photo has been moved from its slot in the row
+  const anchor = useRef<{ x: number; y: number } | null>(null); // the slot's last page position
+  const drag = useRef<{ id: number; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  // The slot's position in the viewport, ignoring the photo's own move (and its lift while dragged).
+  const slotBox = () => {
+    const li = liRef.current, row = li?.offsetParent as HTMLElement | null;
+    if (!li || !row) return null;
+    const r = row.getBoundingClientRect();
+    return { x: r.left + li.offsetLeft, y: r.top + li.offsetTop, w: li.offsetWidth, h: li.offsetHeight };
+  };
+  const clampOffset = (x: number, y: number) => {
+    const s = slotBox(), b = boundsRef.current?.getBoundingClientRect();
+    if (!s || !b) return { x, y };
+    return {
+      x: Math.min(Math.max(x, b.left + EDGE - s.x), b.right - EDGE - s.w - s.x),
+      y: Math.min(Math.max(y, b.top + TAB_ROOM - s.y), b.bottom - EDGE - s.h - s.y),
+    };
+  };
+  const apply = () => {
+    const li = liRef.current, { x, y } = offset.current;
+    if (li) li.style.translate = x || y ? `${x}px ${y}px` : "";
+  };
+  // The slot moved under the photo (a photo left the row, a new print re-centred it on phones, the
+  // window resized): a moved photo stays where it was dropped; one still in the row glides along.
+  const resync = (onResize = false) => {
+    const s = slotBox();
+    if (!s) return;
+    const pos = { x: s.x + window.scrollX, y: s.y + window.scrollY };
+    const prev = anchor.current;
+    anchor.current = pos;
+    if (!prev) return;
+    const dx = pos.x - prev.x, dy = pos.y - prev.y;
+    const shifted = Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5;
+    const o = offset.current;
+    if (!o.x && !o.y) {
+      if (shifted && !onResize && !reduce) {
+        liRef.current?.animate([{ translate: `${-dx}px ${-dy}px` }, { translate: "0px 0px" }], { duration: 340, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      }
+      return;
+    }
+    if (!shifted && !onResize) return;
+    const next = clampOffset(o.x - dx, o.y - dy);
+    if (drag.current) { drag.current.ox += next.x - o.x; drag.current.oy += next.y - o.y; } // mid-drag
+    offset.current = next;
+    apply();
+  };
+  useLayoutEffect(() => resync());
+  useEffect(() => {
+    const onResize = () => resync(true);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: offset.current.x, oy: offset.current.y, moved: false };
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
+    if (!d.moved) {
+      if (Math.hypot(dx, dy) < 3) return;
+      d.moved = true;
+      setDragging(true);
+      onLift();
+      stickerPickup();
+    }
+    offset.current = clampOffset(d.ox + dx, d.oy + dy);
+    apply();
+  };
+  const endDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    if (d.moved) { setDragging(false); stickerDrop(); }
+  };
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const step = e.shiftKey ? 48 : 12;
+    const move = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, [number, number]>)[e.key];
+    if (!move) return;
+    e.preventDefault();
+    onLift();
+    offset.current = clampOffset(offset.current.x + move[0], offset.current.y + move[1]);
+    apply();
+  };
+
+  return (
+    <li
+      ref={liRef}
+      data-dragging={dragging || undefined}
+      className={`pg-slot ${PHOTO_W} ${free ? "absolute left-0 bottom-0" : `relative ${lead ? "" : PHOTO_OVERLAP}`} ${dragging ? "z-50" : "z-[var(--z)] hover:z-30 focus-within:z-30"}`}
+      style={{ ["--z" as string]: z }}
+    >
+      {isOpen ? (
+        // keeps the slot's exact size while the photo is open
+        <div aria-hidden="true" className="invisible p-[7%] pb-[4%]">
+          <PhotoFace p={p} developing={false} compact covered={covered} />
+        </div>
+      ) : (
+        <motion.div
+          layoutId={`photo-${p.id}`}
+          initial={{ rotate: tilt }}
+          animate={{ rotate: tilt }}
+          whileHover={reduce ? undefined : { y: -12, rotate: tilt * 0.4, transition: { duration: 0.25 } }}
+          transition={{ type: "spring", stiffness: 210, damping: 26 }}
+          className="pg-photo relative"
+        >
+          <button
+            ref={cardRef}
+            type="button"
+            onClick={onOpen}
+            aria-label={`Open ${p.title}, ${p.type}`}
+            aria-haspopup="dialog"
+            data-cursor-label={`Open ${p.title}`}
+            className="block w-full p-[7%] pb-[4%] rounded-[4px]"
+          >
+            <PhotoFace p={p} developing={developing} compact covered={covered} />
+          </button>
+          {/* folder-style tab on the card's top edge: the drag handle */}
+          <button
+            type="button"
+            aria-label={`Move ${p.title}`}
+            aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight"
+            data-cursor-label="Drag"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onLostPointerCapture={endDrag}
+            onKeyDown={onKeyDown}
+            className="pg-drag"
+          >
+            <span className="pg-tab" aria-hidden="true">
+              <img src={dragDots} alt="" draggable={false} />
+            </span>
+          </button>
+        </motion.div>
+      )}
+    </li>
+  );
+}
+
+// ---------- slideshow in the opened photo ----------
+// Cross-fades through the project's images. The active dot stretches into a pill whose fill shows the
+// time left; when it fills up the next image comes in. Hovering or focusing the slideshow pauses it,
+// the dots jump to an image, and with reduced motion it doesn't advance on its own.
+const SLIDE_MS = 4000;
+
+function Slideshow({ slides }: { slides: { src: string; alt: string }[] }) {
+  const [index, setIndex] = useState(0);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const n = slides.length;
+  const paused = hovered || focused;
+  return (
+    <div
+      className="relative w-full h-full"
+      onPointerEnter={(e) => { if (e.pointerType === "mouse") setHovered(true); }}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false); }}
+    >
+      {slides.map((s, i) => (
+        <img
+          key={s.src}
+          src={s.src}
+          alt={s.alt}
+          aria-hidden={i !== index}
+          decoding="async"
+          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 motion-reduce:transition-none ${i === index ? "opacity-100" : "opacity-0"}`}
+        />
+      ))}
+      {n > 1 && (
+        <div role="group" aria-label="Project images" className="pg-dots absolute z-10 bottom-[12px] md:bottom-[16px] left-1/2 -translate-x-1/2 flex items-center rounded-full px-[5px]">
+          {slides.map((s, i) => (
+            <button
+              key={s.src}
+              type="button"
+              aria-label={`Image ${i + 1} of ${n}`}
+              aria-current={i === index ? "true" : undefined}
+              onClick={() => setIndex(i)}
+              data-cursor-label="Click on me"
+              className="pg-dot-hit"
+            >
+              <span className={`pg-dot ${i === index ? "is-active" : ""}`}>
+                {i === index && (
+                  <span
+                    className="pg-dot-progress"
+                    style={{ animationDuration: `${SLIDE_MS}ms`, animationPlayState: paused ? "paused" : "running" }}
+                    onAnimationEnd={() => setIndex((index + 1) % n)}
+                  />
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ---------- opened photo ----------
 function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number; onClose: () => void }) {
   const [tab, setTab] = useState(0);
@@ -170,7 +404,7 @@ function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number;
         </button>
         <div className="overflow-y-auto overscroll-contain p-[10px] md:p-[16px] flex flex-col md:grid md:grid-cols-[1.05fr_1fr] gap-[16px] md:gap-[28px]">
           <motion.div layout="position" className="shrink-0 overflow-hidden rounded-[3px] bg-[#1c1f17] aspect-[4/3] md:aspect-auto md:min-h-[460px]">
-            <img src={p.hero} alt={p.alt} decoding="async" className="w-full h-full object-cover" />
+            <Slideshow slides={[{ src: p.hero, alt: p.alt }, ...p.gallery]} />
           </motion.div>
           <motion.div
             className="flex flex-col px-[6px] pb-[8px] md:py-[12px] md:pr-[12px]"
@@ -241,6 +475,8 @@ export default function Playground() {
   const [ejecting, setEjecting] = useState<{ id: string; x: number; y: number } | null>(null);
   const [developing, setDeveloping] = useState<string[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [landing, setLanding] = useState(false); // a new print is flying from the camera to the row
+  const [lifted, setLifted] = useState<string[]>([]); // moved photos, most recently moved last (on top)
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
@@ -297,7 +533,9 @@ export default function Playground() {
       setEjecting(null);
       setPrintingId(null);
       setBusy(false);
+      setLanding(true);
     });
+    later((reduce ? 0 : 260) + EJECT_MS + 250 + 900, () => setLanding(false));
     later((reduce ? 0 : 260) + EJECT_MS + 1100, () => setDeveloping((d) => d.filter((x) => x !== next.id)));
     later((reduce ? 0 : 260) + EJECT_MS + 1100 + (reduce ? 600 : DEVELOP_MS), () => {
       developSound();
@@ -341,6 +579,8 @@ export default function Playground() {
     }
   };
 
+  const lift = (id: string) => setLifted((l) => (l[l.length - 1] === id ? l : [...l.filter((x) => x !== id), id]));
+
   const toggleMute = () => { const m = !muted; setMuted(m); setMutedState(m); };
   const reset = () => {
     timers.current.forEach(clearTimeout);
@@ -350,6 +590,8 @@ export default function Playground() {
       return;
     }
     setPrinted([]);
+    setLifted([]);
+    setLanding(false);
     setEjecting(null);
     setDeveloping([]);
     setPrintingId(null);
@@ -372,6 +614,7 @@ export default function Playground() {
       {/* backdrop: starts blurred, transitions into a clear image; blurs again when a project is open */}
       <motion.div
         aria-hidden="true"
+        data-below-camera
         className="pg-bg absolute inset-0"
         style={{ backgroundImage: `url(${backdrop})` }}
         initial={reduce ? false : { filter: "blur(24px)", scale: 1.06, opacity: 0.85 }}
@@ -380,7 +623,7 @@ export default function Playground() {
       />
 
       {/* top bar: navigation & sound button */}
-      <header className="relative z-20 flex items-center justify-between px-4 md:px-[40px] pt-4 md:pt-[24px]">
+      <header className="relative z-20 flex items-center justify-between px-4 md:px-[40px] pt-4 md:pt-[24px] pointer-events-none [&>*]:pointer-events-auto">
         <motion.div
           initial={reduce ? false : { opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -414,7 +657,7 @@ export default function Playground() {
       </header>
 
       {/* headline: text elements appear one by one */}
-      <section className="relative z-10 text-center px-4 mt-[18px] md:mt-[8px]">
+      <section className="relative z-10 text-center px-4 mt-[18px] md:mt-[8px] pointer-events-none">
         <motion.span
           initial={reduce ? false : { opacity: 0, y: 12, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -457,7 +700,7 @@ export default function Playground() {
           transition={{ delay: 0.76, duration: 0.5, ease: easeOut }}
           className="pg-display mt-[8px] text-[44px] md:text-[clamp(52px,8.4svh,76px)] leading-[1] font-[700] text-[var(--pg-ink)] [text-shadow:0_1px_24px_rgba(255,255,255,0.55)]"
         >
-          <span aria-hidden="true">
+          <span aria-hidden="true" className="pointer-events-auto">
             {HEADING_WORDS.map((word, wordIdx) => (
               <span key={word}>
                 <span className="inline-block whitespace-nowrap">
@@ -486,7 +729,7 @@ export default function Playground() {
         initial={reduce ? false : { opacity: 0, y: -110 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.22, duration: 0.85, ease: easeOut }}
-        className="pg-stage relative z-10 mx-auto aspect-[1.22/1]"
+        className="pg-stage relative z-10 mx-auto aspect-[1.22/1] pointer-events-none"
       >
         <Camera3D
           ref={cameraRef}
@@ -541,7 +784,7 @@ export default function Playground() {
       </div>
 
       {/* controls: toast above the Snap button */}
-      <div className="relative z-20 flex flex-col items-center gap-[12px] pb-[150px] md:pb-[176px] lg:pb-[28px]">
+      <div className="relative z-20 flex flex-col items-center gap-[12px] pb-[150px] md:pb-[176px] lg:pb-[28px] pointer-events-none">
         <div className="relative h-[40px] w-full flex justify-center" aria-live="polite" aria-atomic="true">
           <AnimatePresence>
             {toast && (
@@ -563,7 +806,7 @@ export default function Playground() {
           initial={reduce ? false : { opacity: 0, y: 16, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ delay: 1.38, duration: 0.5, ease: easeOut }}
-          className="pg-snap-dock inline-flex items-center gap-[6px] rounded-full p-[5px]"
+          className="pg-snap-dock pointer-events-auto inline-flex items-center gap-[6px] rounded-full p-[5px]"
         >
           <button
             type="button"
@@ -615,34 +858,32 @@ export default function Playground() {
         </div>
       )}
 
-      {/* printed photos: centered on mobile, fanned row in the bottom-left corner on tablet/desktop */}
-      <ol aria-label="Printed projects" className="absolute z-20 left-1/2 -translate-x-1/2 md:left-[24px] md:translate-x-0 lg:left-[16px] xl:left-[32px] bottom-[16px] md:bottom-[28px] flex items-end">
+      {/* printed photos: centered on mobile, fanned row in the bottom-left corner on tablet/desktop.
+          They lie under the camera, controls and stickers; only a new print flying from the camera to
+          the row passes over them. */}
+      <ol aria-label="Printed projects" data-below-camera className={`absolute ${landing ? "z-30" : "z-[5]"} left-1/2 -translate-x-1/2 md:left-[24px] md:translate-x-0 lg:left-[16px] xl:left-[32px] bottom-[16px] md:bottom-[28px] flex items-end`}>
         {printed.map((id, i) => {
           const p = PROJECTS.find((x) => x.id === id)!;
-          const tilt = TILTS[i % TILTS.length];
+          const inRow = printed.filter((x) => !lifted.includes(x));
+          const top = lifted.indexOf(id);
+          const free = top >= 0;
           return (
-            <li key={id} className={`relative ${PHOTO_W} ${PHOTO_OVERLAP} first:ml-0 z-[var(--z)] hover:z-30 focus-within:z-30`} style={{ ["--z" as string]: i + 1 }}>
-              {openId === id ? (
-                <div className="w-full aspect-[0.82]" />
-              ) : (
-                <motion.button
-                  ref={(el) => { cardRefs.current[id] = el; }}
-                  type="button"
-                  layoutId={`photo-${id}`}
-                  onClick={() => setOpenId(id)}
-                  aria-label={`Open ${p.title}, ${p.type}`}
-                  aria-haspopup="dialog"
-                  data-cursor-label={`Open ${p.title}`}
-                  initial={{ rotate: tilt }}
-                  animate={{ rotate: tilt }}
-                  whileHover={reduce ? undefined : { y: -12, rotate: tilt * 0.4, transition: { duration: 0.25 } }}
-                  transition={{ type: "spring", stiffness: 210, damping: 26 }}
-                  className="pg-photo block w-full p-[7%] pb-[4%]"
-                >
-                  <PhotoFace p={p} developing={developing.includes(id)} compact covered={i < printed.length - 1} />
-                </motion.button>
-              )}
-            </li>
+            <PhotoSlot
+              key={id}
+              p={p}
+              tilt={TILTS[i % TILTS.length]}
+              z={free ? 10 + top : i + 1}
+              isOpen={openId === id}
+              developing={developing.includes(id)}
+              covered={!free && inRow[inRow.length - 1] !== id}
+              free={free}
+              lead={inRow[0] === id}
+              reduce={!!reduce}
+              boundsRef={mainRef}
+              cardRef={(el) => { cardRefs.current[id] = el; }}
+              onOpen={() => setOpenId(id)}
+              onLift={() => lift(id)}
+            />
           );
         })}
       </ol>

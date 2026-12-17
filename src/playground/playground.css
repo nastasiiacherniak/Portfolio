@@ -182,6 +182,114 @@
   transition: none;
 }
 
+/* ---- slideshow pagination in the opened photo: dots, the active one a pill that fills up ---- */
+.pg-dots { background: rgba(16, 20, 12, 0.34); }
+.pg-dot-hit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 4px;
+  border-radius: 999px;
+}
+.pg-dot {
+  position: relative;
+  display: block;
+  width: 6px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s;
+}
+.pg-dot-hit:hover .pg-dot { background: rgba(255, 255, 255, 0.85); }
+.pg-dot.is-active { width: 26px; background: rgba(255, 255, 255, 0.38); }
+.pg-dot-progress {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #fff;
+  transform-origin: left center;
+  animation-name: pg-dot-fill;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+@keyframes pg-dot-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* ---- printed photo: a folder-style tab on the card's top edge holds the drag handle ---- */
+.pg-slot {
+  container-type: inline-size; /* the tab scales with the card (cqw) */
+  transition: scale 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pg-slot[data-dragging] { scale: 1.04; }
+.pg-slot[data-dragging] .pg-photo {
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04), 0 22px 40px rgba(20, 40, 10, 0.3);
+}
+/* The button is the hit area: the visible tab plus 8px around it and a strip of the card below. */
+.pg-drag {
+  position: absolute;
+  left: calc(clamp(9px, 6cqw, 14px) - 8px);
+  bottom: calc(100% - 7px);
+  padding: 8px 8px 7px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  outline: none;
+}
+.pg-tab {
+  --r: clamp(4px, 3.5cqw, 6px);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(22px, 15cqw, 28px);
+  height: clamp(10px, 7cqw, 13px);
+  margin-bottom: -1px; /* overlaps the card edge so no seam shows */
+  background: var(--pg-paper);
+  border-radius: var(--r) var(--r) 0 0;
+  animation: pg-tab-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* concave corners where the tab meets the card */
+.pg-tab::before,
+.pg-tab::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: var(--r);
+  height: var(--r);
+}
+.pg-tab::before {
+  right: 100%;
+  background: radial-gradient(circle at 0 0, transparent calc(var(--r) - 0.5px), var(--pg-paper) var(--r));
+}
+.pg-tab::after {
+  left: 100%;
+  background: radial-gradient(circle at 100% 0, transparent calc(var(--r) - 0.5px), var(--pg-paper) var(--r));
+}
+.pg-tab img {
+  width: clamp(13px, 9cqw, 16px);
+  height: auto;
+  margin-top: 1px;
+  opacity: 0.7;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.pg-drag:hover .pg-tab img,
+.pg-drag:focus-visible .pg-tab img,
+.pg-slot[data-dragging] .pg-tab img { opacity: 1; }
+.pg-drag:focus-visible .pg-tab {
+  outline: 2px solid var(--pg-focus);
+  outline-offset: 2px;
+}
+@keyframes pg-tab-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
 /* Opened photo backdrop: lightweight tinted scrim (avoids expensive per-frame backdrop-filter
    re-sampling over the WebGL canvas while the dialog, tabs, or cursor animate). */
 .pg-backdrop {
@@ -191,4 +299,9 @@
 @media (prefers-reduced-motion: reduce) {
   .pg-photo-image { transition: filter 0.6s ease-out; }
   .pg-tip { transition: none; }
+  .pg-slot { transition: none; }
+  .pg-slot[data-dragging] { scale: 1; }
+  .pg-tab { animation: none; }
+  .pg-dot { transition: none; }
+  .pg-dot-progress { animation: none; } /* no auto-advance; the pill shows solid */
 }

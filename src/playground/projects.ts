@@ -8,6 +8,15 @@ import heroRinesk from "@/imports/rinesk/hero.webp";
 import heroFincube from "@/imports/fincube/hero.webp";
 import heroBrush from "@/imports/brushbuddy/hero.webp";
 import heroJukra from "@/imports/jukrassic/hero.webp";
+// more images for the opened view's slideshow (Case study page/<project>/... originals)
+import rineskOutcomes3 from "@/imports/rinesk/outcomes-3.webp"; // Outcomes_IMG_3
+import rineskOutcomes4 from "@/imports/rinesk/outcomes-4.webp"; // Outcomes_IMG_4
+import fincubeProject1 from "@/imports/fincube/project-1.webp"; // Project info_IMG_1
+import fincubeOutcomes1 from "@/imports/fincube/outcomes-1.webp"; // Outcomes_IMG_1
+import brushProject2 from "@/imports/brushbuddy/tablet-desk.webp"; // Project info_IMG_2
+import brushOutcomes4 from "@/imports/brushbuddy/tablet.webp"; // Outcomes_IMG_4
+import jukraOutcomes1 from "@/imports/jukrassic/outcomes-1.webp"; // Outcomes_IMG_1
+import jukraOutcomes4 from "@/imports/jukrassic/outcomes-4.webp"; // Outcomes_IMG_4
 
 export type PlaygroundProject = {
   id: string;
@@ -17,6 +26,7 @@ export type PlaygroundProject = {
   photo: string; // square-ish crop on the instant photo
   hero: string; // larger image in the opened view
   alt: string;
+  gallery: { src: string; alt: string }[]; // shown after the hero in the opened view's slideshow
   to: string; // full case study
   sections: { id: "info" | "approach" | "results"; label: string; heading: string; body: string[] }[];
 };
@@ -30,6 +40,10 @@ export const PROJECTS: PlaygroundProject[] = [
     photo: imgRinesk,
     hero: heroRinesk,
     alt: "Rinesk call-centre analytics dashboard on a tablet",
+    gallery: [
+      { src: rineskOutcomes3, alt: "Rinesk call-centre mobile app screens" },
+      { src: rineskOutcomes4, alt: "Rinesk brand business card design" },
+    ],
     to: "/work/rinesk",
     sections: [
       { id: "info", label: "Project Info", heading: "Concept that improves efficiency & best experience", body: [
@@ -52,6 +66,10 @@ export const PROJECTS: PlaygroundProject[] = [
     photo: imgFincube,
     hero: heroFincube,
     alt: "Fincube personal finance mobile app screens",
+    gallery: [
+      { src: fincubeProject1, alt: "Fincube monthly expense tracking screen" },
+      { src: fincubeOutcomes1, alt: "Fincube monthly expenses overview screens" },
+    ],
     to: "/work/fincube",
     sections: [
       { id: "info", label: "Project Info", heading: "Transforming complex finance into structured clarity", body: [
@@ -74,6 +92,10 @@ export const PROJECTS: PlaygroundProject[] = [
     photo: imgBrush,
     hero: heroBrush,
     alt: "BrushBuddy oral-care e-commerce website on a tablet",
+    gallery: [
+      { src: brushProject2, alt: "BrushBuddy store on a tablet on a desk" },
+      { src: brushOutcomes4, alt: "BrushBuddy about section on a tablet" },
+    ],
     to: "/work/brushbuddy",
     sections: [
       { id: "info", label: "Project Info", heading: "Little bit of humor and lightness never hurts", body: [
@@ -96,6 +118,10 @@ export const PROJECTS: PlaygroundProject[] = [
     photo: imgJukra,
     hero: heroJukra,
     alt: "Jukrassic Pork band website redesign",
+    gallery: [
+      { src: jukraOutcomes1, alt: "Jukrassic Pork band members slider" },
+      { src: jukraOutcomes4, alt: "Jukrassic Pork 404 page on mobile" },
+    ],
     to: "/work/jukrassic",
     sections: [
       { id: "info", label: "Project Info", heading: "Streamlining the digital fan journey", body: [
