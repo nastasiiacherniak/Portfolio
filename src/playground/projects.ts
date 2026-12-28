@@ -141,11 +141,11 @@ export const PROJECTS: PlaygroundProject[] = [
 ];
 
 // Camera finishes, named after the "Camera" reference folders; colours sampled from those photos.
-// `body` is the true colour (used for the swatch); `model` is the value fed to the 3D material, a
-// little deeper so the lit, tone-mapped camera reads as the same colour as the photos.
+// `body` is the true colour (used for the swatch); `detailed` is the value fed to the 3D material, tuned
+// so the lit camera reads as the same colour as the photos (`model` is the same for the earlier Camera3D).
 export const CAMERA_COLORS = [
-  { id: "misty-white", name: "Misty White", body: "#ecebe6", model: "#e6e5e0" },
-  { id: "brick-red", name: "Brick Red", body: "#b3624f", model: "#8b4232" },
-  { id: "slate-blue", name: "Slate Blue", body: "#98a7a2", model: "#6d7d78" },
+  { id: "misty-white", name: "Misty White", body: "#ecebe6", model: "#e6e5e0", detailed: "#dfdfdc" },
+  { id: "brick-red", name: "Brick Red", body: "#b3624f", model: "#8b4232", detailed: "#bd7262" },
+  { id: "slate-blue", name: "Slate Blue", body: "#98a7a2", model: "#6d7d78", detailed: "#a2aeaa" },
 ] as const;
 export type CameraColorId = (typeof CAMERA_COLORS)[number]["id"];

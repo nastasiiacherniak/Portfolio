@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { Link } from "react-router";
-import { AnimatePresence, MotionConfig, motion, useAnimationControls, useReducedMotion } from "motion/react";
-import Camera3D, { type CameraHandle } from "./Camera3D";
+import { AnimatePresence, MotionConfig, cubicBezier, motion, useAnimationControls, useMotionValue, useReducedMotion } from "motion/react";
+import CameraDetailed from "./CameraDetailed";
+import type { CameraHandle, SlotPoint } from "./Camera3D";
 import FigmaCursor from "./FigmaCursor";
 import PlaygroundStickers from "./PlaygroundStickers";
 import { PROJECTS, CAMERA_COLORS, type CameraColorId, type PlaygroundProject } from "./projects";
@@ -29,6 +30,51 @@ const PHOTO_OVERLAP = "-ml-[12px] lg:-ml-[14px] xl:-ml-[40px] hd:-ml-[50px] 2xl:
 type Toast = { id: number; text: string } | null;
 
 const HEADING_WORDS = ["Snap", "my", "work"];
+
+// A print sliding out of the film slot. It follows the camera as it floats, at the slot's own angle, and
+// straightens up once it's free, just before it flies to the row.
+function EjectingPhoto({ p, reduce, slot }: { p: PlaygroundProject; reduce: boolean; slot: () => SlotPoint }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const x = useMotionValue(0), y = useMotionValue(0), rotate = useMotionValue(0), skewX = useMotionValue(0);
+  const clipPath = useMotionValue("inset(0 0 100% 0)");
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const place = (out: number, free: number) => {
+      const s = slot(), w = el.offsetWidth, h = el.offsetHeight;
+      const angle = s.angle ?? 0, lean = s.lean ?? 0;
+      const up = ((angle + lean) * Math.PI) / 180; // direction it travels, clockwise from straight up
+      const d = (1 - out) * h - free * h * 0.08; // how far its foot is still inside the camera
+      x.set(s.x - w / 2 - Math.sin(up) * d);
+      y.set(s.y - h + Math.cos(up) * d);
+      rotate.set(angle * (1 - free * 0.5));
+      skewX.set(-lean * (1 - free));
+      clipPath.set(free > 0 ? "none" : `inset(-20% -20% ${(1 - out) * 100}% -20%)`);
+    };
+    if (reduce) { place(1, 1); return; }
+    place(0, 0);
+    const slide = cubicBezier(0.45, 0, 0.25, 1), start = performance.now();
+    let raf = requestAnimationFrame(function step(now) {
+      const t = Math.max(0, now - start);
+      place(slide(Math.min(1, t / EJECT_MS)), easeOutCubic(Math.min(1, Math.max(0, (t - EJECT_MS) / 230))));
+      if (t < EJECT_MS + 400) raf = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div className={`fixed left-0 top-0 z-30 pointer-events-none ${PHOTO_W}`}>
+      <motion.div
+        ref={ref}
+        layoutId={`photo-${p.id}`}
+        className="pg-photo p-[7%] pb-[4%]"
+        style={{ x, y, rotate, skewX, clipPath, originX: 0.5, originY: 1 }}
+      >
+        <PhotoFace p={p} developing compact />
+      </motion.div>
+    </div>
+  );
+}
+const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
 // Interactive spring-bouncing letter on hover
 function SpringLetter({ char, reduce }: { char: string; reduce: boolean }) {
@@ -472,7 +518,7 @@ export default function Playground() {
   const cardRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [color, setColor] = useState<CameraColorId>("misty-white");
   const [printed, setPrinted] = useState<string[]>([]);
-  const [ejecting, setEjecting] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [ejecting, setEjecting] = useState<string | null>(null);
   const [developing, setDeveloping] = useState<string[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [landing, setLanding] = useState(false); // a new print is flying from the camera to the row
@@ -510,6 +556,12 @@ export default function Playground() {
   const stateRef = useRef({ busy, printed, openId });
   stateRef.current = { busy, printed, openId };
 
+  const slotOnScreen = useCallback((): SlotPoint => {
+    const slot = cameraRef.current?.slotPoint();
+    const stage = stageRef.current?.getBoundingClientRect();
+    return { ...slot, x: (stage?.left ?? 0) + (slot?.x ?? 0), y: (stage?.top ?? 0) + (slot?.y ?? 0) };
+  }, []);
+
   const snap = () => {
     const { busy, printed, openId } = stateRef.current;
     if (busy || openId) return;
@@ -520,11 +572,9 @@ export default function Playground() {
     setBusy(true);
     setPrintingId(next.id);
     say(`Printing “${next.title}”…`);
-    const slot = cameraRef.current?.slotPoint();
-    const stage = stageRef.current?.getBoundingClientRect();
     later(reduce ? 0 : 260, () => {
       ejectSound(EJECT_MS);
-      setEjecting({ id: next.id, x: (stage?.left ?? 0) + (slot?.x ?? 0), y: (stage?.top ?? 0) + (slot?.y ?? 0) });
+      setEjecting(next.id);
     });
     // the photo leaves the camera and flies to the row, still blank; then it develops
     later((reduce ? 0 : 260) + EJECT_MS + 250, () => {
@@ -600,7 +650,7 @@ export default function Playground() {
     say("Reset — press Snap to print again");
   };
   const open = PROJECTS.find((p) => p.id === openId);
-  const ejectProject = PROJECTS.find((p) => p.id === ejecting?.id);
+  const ejectProject = PROJECTS.find((p) => p.id === ejecting);
   const lensProject =
     (printingId ? PROJECTS.find((p) => p.id === printingId) : undefined) ??
     PROJECTS.find((p) => !printed.includes(p.id)) ??
@@ -731,9 +781,9 @@ export default function Playground() {
         transition={{ delay: 0.22, duration: 0.85, ease: easeOut }}
         className="pg-stage relative z-10 mx-auto aspect-[1.22/1] pointer-events-none"
       >
-        <Camera3D
+        <CameraDetailed
           ref={cameraRef}
-          body={finish.model}
+          body={finish.detailed}
           previewImage={lensProject?.photo}
           label={`Instant camera in ${finish.name}`}
           onActivate={snap}
@@ -842,21 +892,7 @@ export default function Playground() {
       </div>
 
       {/* the photo sliding out of the camera's film slot */}
-      {ejectProject && ejecting && (
-        <div className="fixed z-30 pointer-events-none" style={{ left: ejecting.x, top: ejecting.y, transform: "translate(-50%, -100%)" }}>
-          <div className={`overflow-hidden ${PHOTO_W}`} style={{ paddingTop: 12 }}>
-            <motion.div
-              layoutId={`photo-${ejectProject.id}`}
-              className="pg-photo p-[7%] pb-[4%]"
-              initial={{ y: "100%" }}
-              animate={{ y: "0%" }}
-              transition={{ duration: reduce ? 0 : EJECT_MS / 1000, ease: [0.45, 0, 0.25, 1] }}
-            >
-              <PhotoFace p={ejectProject} developing compact />
-            </motion.div>
-          </div>
-        </div>
-      )}
+      {ejectProject && <EjectingPhoto key={ejectProject.id} p={ejectProject} reduce={!!reduce} slot={slotOnScreen} />}
 
       {/* printed photos: centered on mobile, fanned row in the bottom-left corner on tablet/desktop.
           They lie under the camera, controls and stickers; only a new print flying from the camera to

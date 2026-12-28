@@ -17,12 +17,14 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
  * - 4-step lens barrel with planar-UV ribbed faceplate and a circular lens window that displays a
  *   miniature preview of the project currently being printed. */
 
+// Film slot in the camera's box, plus how it's turned (degrees): the slot line, and how far prints lean from upright to it.
+export type SlotPoint = { x: number; y: number; angle?: number; lean?: number };
 export type CameraHandle = {
   shutter: () => void;
-  slotPoint: () => { x: number; y: number } | null;
+  slotPoint: () => SlotPoint | null;
 };
 
-type Props = {
+export type CameraProps = {
   body: string;
   label: string;
   className?: string;
@@ -681,7 +683,7 @@ function arcTrackShape(radius: number, halfWidth: number, startAngle: number, en
   return s;
 }
 
-const Camera3D = forwardRef<CameraHandle, Props>(function Camera3D(
+const Camera3D = forwardRef<CameraHandle, CameraProps>(function Camera3D(
   { body, label, className, previewImage, onActivate, activateLabel = "Snap", paused },
   ref
 ) {
