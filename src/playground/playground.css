@@ -142,6 +142,14 @@
   background: #202020;
 }
 
+/* sound button: five bars, as in the season button's reference video */
+.pg-wave { display: flex; align-items: center; gap: 2px; height: 14px; }
+.pg-wave i { width: 2px; height: 14px; border-radius: 1px; background: currentColor; transition: height 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.pg-wave i:nth-child(2), .pg-wave i:nth-child(4) { height: 10px; transition-delay: 0.03s; }
+.pg-wave i:first-child, .pg-wave i:last-child { height: 6px; transition-delay: 0.06s; }
+.pg-wave[data-muted="true"] i { height: 2px; }
+@media (prefers-reduced-motion: reduce) { .pg-wave i { transition: none; } }
+
 /* season icon: straight at rest, a small tilt under the cursor */
 .pg-season-glyph { transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {

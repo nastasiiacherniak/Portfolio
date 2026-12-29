@@ -715,10 +715,8 @@ export default function Playground() {
           transition={{ delay: 1.08, duration: 0.5, ease: easeOut }}
           className="pg-btn-light size-[44px] rounded-full flex items-center justify-center"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M4 9v6h4l5 4V5L8 9H4z" />
-            {muted ? <path d="M17 9l4 6M21 9l-4 6" /> : <path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" />}
-          </svg>
+          {/* waveform; the bars sink to a row of dots when the sound is off */}
+          <span aria-hidden="true" data-muted={muted} className="pg-wave"><i /><i /><i /><i /><i /></span>
         </motion.button>
         <motion.button
           type="button"
