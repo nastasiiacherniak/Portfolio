@@ -9,6 +9,7 @@ import { PROJECTS, CAMERA_COLORS, type CameraColorId, type PlaygroundProject } f
 import { shutter as shutterSound, eject as ejectSound, develop as developSound, stickerPickup, stickerDrop, isMuted, setMuted } from "./sound";
 import dragDots from "../../Isons_svg/re-order-dots-horizontal-16-regular.svg";
 import { SEASONS, SeasonBackdrop, SeasonIcon, nextSeason, savedSeason, saveSeason } from "./Seasons";
+import { Weather } from "./Weather";
 import "./playground.css";
 
 /* Playground: a playful second portfolio. A 3D instant camera hangs in the air over a meadow; each Snap
@@ -682,6 +683,9 @@ export default function Playground() {
       >
         <SeasonBackdrop season={season} onShow={setScene} />
       </motion.div>
+
+      {/* snow, petals, rain or leaves, matching the backdrop; off for reduced motion */}
+      {!reduce && <Weather season={scene} paused={!!openId} />}
 
       {/* top bar: navigation, sound and season buttons */}
       <header className="relative z-20 flex items-center justify-between px-4 md:px-[40px] pt-4 md:pt-[24px] pointer-events-none [&>*]:pointer-events-auto">
