@@ -27,12 +27,45 @@
   outline-offset: 3px;
 }
 
-/* Backdrop: the meadow photo, still. */
+/* Backdrop: the meadow photo of the chosen season, still. */
 .pg-bg {
-  background-size: cover;
-  background-position: center 52%;
   pointer-events: none;
 }
+.pg-bg-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 52%;
+}
+
+/* Text lying straight on the photo follows the season, together with the photo's fade. */
+.pg-root {
+  --pg-scene-ink: var(--pg-ink);
+  --pg-scene-glow: rgba(255, 255, 255, 0.6);
+  --pg-scene-count: #f1f5e6;
+  --pg-count-glow: rgba(12, 24, 6, 0.75);
+}
+.pg-root[data-season="autumn"] {
+  --pg-scene-ink: #fff8ee;
+  --pg-scene-glow: rgba(48, 22, 26, 0.8);
+  --pg-scene-count: #fff1dc;
+  --pg-count-glow: rgba(38, 20, 6, 0.8);
+  background: #7d5a55;
+}
+.pg-root[data-season="winter"] {
+  --pg-scene-count: #26323e;
+  --pg-count-glow: rgba(255, 255, 255, 0.9);
+}
+.pg-scene-text { color: var(--pg-scene-ink); transition: color 0.9s, text-shadow 0.9s; }
+/* one shadow behind the whole title: per-letter dark shadows would grey the neighbouring letters */
+.pg-root[data-season="autumn"] h1.pg-scene-text { text-shadow: none; filter: drop-shadow(0 1px 10px rgba(48, 22, 26, 0.6)); }
+.pg-root[data-season="autumn"] p.pg-scene-text { text-shadow: 0 0 4px rgba(48, 22, 26, 0.6), 0 0 16px var(--pg-scene-glow), 0 0 28px var(--pg-scene-glow); }
+.pg-scene-count {
+  color: var(--pg-scene-count);
+  text-shadow: 0 0 3px var(--pg-count-glow), 0 0 10px var(--pg-count-glow);
+  transition: color 0.9s, text-shadow 0.9s;
+}
+.pg-root[data-season="autumn"] header :focus-visible { outline-color: #fff8ee; }
 
 /* Camera stage: as large as the viewport height allows; the canvas's empty top/bottom margins
    tuck under the headline and controls (it is transparent; only the camera itself takes clicks). */
@@ -107,6 +140,12 @@
 }
 .pg-btn-light[aria-selected="true"]:hover {
   background: #202020;
+}
+
+/* season icon: straight at rest, a small tilt under the cursor */
+.pg-season-glyph { transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .pg-season-btn:hover .pg-season-glyph { transform: rotate(12deg); }
 }
 
 /* ---- camera colour pickers: Figma spec ---- */

@@ -8,7 +8,7 @@ import PlaygroundStickers from "./PlaygroundStickers";
 import { PROJECTS, CAMERA_COLORS, type CameraColorId, type PlaygroundProject } from "./projects";
 import { shutter as shutterSound, eject as ejectSound, develop as developSound, stickerPickup, stickerDrop, isMuted, setMuted } from "./sound";
 import dragDots from "../../Isons_svg/re-order-dots-horizontal-16-regular.svg";
-import backdrop from "../../Background/example.avif";
+import { SEASONS, SeasonBackdrop, SeasonIcon, nextSeason, savedSeason, saveSeason } from "./Seasons";
 import "./playground.css";
 
 /* Playground: a playful second portfolio. A 3D instant camera hangs in the air over a meadow; each Snap
@@ -534,6 +534,8 @@ export default function Playground() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
   const [muted, setMutedState] = useState(isMuted());
+  const [season, setSeason] = useState(savedSeason); // what the button shows
+  const [scene, setScene] = useState(season); // what the backdrop shows (follows once the photo is ready)
   const [tipFor, setTipFor] = useState<string | null>(null); // swatch name shown briefly after a tap
   const timers = useRef<number[]>([]);
   const finish = CAMERA_COLORS.find((c) => c.id === color)!;
@@ -638,6 +640,7 @@ export default function Playground() {
 
   const lift = (id: string) => setLifted((l) => (l[l.length - 1] === id ? l : [...l.filter((x) => x !== id), id]));
 
+  const changeSeason = () => { const s = nextSeason(season); setSeason(s); saveSeason(s); };
   const toggleMute = () => { const m = !muted; setMuted(m); setMutedState(m); };
   const reset = () => {
     timers.current.forEach(clearTimeout);
@@ -667,19 +670,20 @@ export default function Playground() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <main ref={mainRef} className="pg-root relative min-h-[100svh] overflow-hidden">
+    <main ref={mainRef} data-season={scene} className="pg-root relative min-h-[100svh] overflow-hidden">
       {/* backdrop: starts blurred, transitions into a clear image; blurs again when a project is open */}
       <motion.div
         aria-hidden="true"
         data-below-camera
         className="pg-bg absolute inset-0"
-        style={{ backgroundImage: `url(${backdrop})` }}
         initial={reduce ? false : { filter: "blur(24px)", scale: 1.06, opacity: 0.85 }}
         animate={openId ? { filter: "blur(10px)", scale: 1.03, opacity: 1 } : { filter: "blur(0px)", scale: 1, opacity: 1 }}
         transition={{ duration: openId ? 0.35 : 0.9, ease: easeOut }}
-      />
+      >
+        <SeasonBackdrop season={season} onShow={setScene} />
+      </motion.div>
 
-      {/* top bar: navigation & sound button */}
+      {/* top bar: navigation, sound and season buttons */}
       <header className="relative z-20 flex items-center justify-between px-4 md:px-[40px] pt-4 md:pt-[24px] pointer-events-none [&>*]:pointer-events-auto">
         <motion.div
           initial={reduce ? false : { opacity: 0, y: -12 }}
@@ -694,6 +698,7 @@ export default function Playground() {
             <span aria-hidden="true">←</span> Back Home
           </Link>
         </motion.div>
+        <div className="flex items-center gap-[8px]">
         <motion.button
           type="button"
           onClick={toggleMute}
@@ -711,6 +716,20 @@ export default function Playground() {
             {muted ? <path d="M17 9l4 6M21 9l-4 6" /> : <path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" />}
           </svg>
         </motion.button>
+        <motion.button
+          type="button"
+          onClick={changeSeason}
+          aria-label={`Season: ${SEASONS[season].name}. Switch to ${SEASONS[nextSeason(season)].name.toLowerCase()}`}
+          data-cursor-label={SEASONS[season].name}
+          data-cursor-side="left"
+          initial={reduce ? false : { opacity: 0, y: -12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 1.16, duration: 0.5, ease: easeOut }}
+          className="pg-season-btn pg-btn-light size-[44px] rounded-full flex items-center justify-center"
+        >
+          <SeasonIcon season={season} reduce={!!reduce} />
+        </motion.button>
+        </div>
       </header>
 
       {/* headline: text elements appear one by one */}
@@ -755,7 +774,7 @@ export default function Playground() {
           initial={reduce ? false : { opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.76, duration: 0.5, ease: easeOut }}
-          className="pg-display mt-[8px] text-[44px] md:text-[clamp(52px,8.4svh,76px)] leading-[1] font-[700] text-[var(--pg-ink)] [text-shadow:0_1px_24px_rgba(255,255,255,0.55)]"
+          className="pg-display mt-[8px] text-[44px] md:text-[clamp(52px,8.4svh,76px)] leading-[1] font-[700] pg-scene-text [text-shadow:0_1px_24px_var(--pg-scene-glow)]"
         >
           <SquashTitle words={HEADING_WORDS} reduce={!!reduce} />
         </motion.h1>
@@ -763,7 +782,7 @@ export default function Playground() {
           initial={reduce ? false : { opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.87, duration: 0.5, ease: easeOut }}
-          className="mt-[14px] md:mt-[18px] mx-auto max-w-[440px] text-[15px] md:text-[17px] leading-[1.45] font-medium text-[var(--pg-ink)] [text-shadow:0_0_14px_rgba(255,255,255,0.8)]"
+          className="mt-[14px] md:mt-[18px] mx-auto max-w-[440px] text-[15px] md:text-[17px] leading-[1.45] font-medium pg-scene-text [text-shadow:0_0_14px_var(--pg-scene-glow)]"
         >
           Pick a camera colour, press Snap and collect my four projects as instant photos.
         </motion.p>
@@ -789,7 +808,7 @@ export default function Playground() {
         />
       </motion.div>
 
-      {/* camera colours: compact swatches on a blurred semi-transparent gray panel, centered on the mute button's vertical axis */}
+      {/* camera colours: compact swatches on a blurred semi-transparent gray panel, centered on the season button's vertical axis */}
       <div className="absolute z-20 right-4 md:right-[40px] top-[40%] md:top-1/2 -translate-y-1/2 w-[48px] flex justify-center pointer-events-none">
         <motion.div
           role="radiogroup"
@@ -881,7 +900,7 @@ export default function Playground() {
           initial={reduce ? false : { opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 1.48, duration: 0.45, ease: easeOut }}
-          className="text-[12px] font-medium text-[#DAE0CD]"
+          className="pg-scene-count text-[12px] font-medium"
         >
           {printed.length} of {PROJECTS.length} printed
         </motion.p>
