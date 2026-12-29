@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { motion } from "motion/react";
+import { motion, useAnimationControls } from "motion/react";
 import flashSvg from "../../Stickers/Flash.svg";
 import flowerSvg from "../../Stickers/Flower.svg";
 import heartSvg from "../../Stickers/Heart.svg";
@@ -72,6 +72,73 @@ const STICKERS: StickerSpec[] = [
   },
 ];
 
+// A loop-the-loop for the plane: it sets off where its nose points (up and right), climbs over backwards
+// and lands exactly where it started. Offsets in px, nose following the path.
+const LOOP = Array.from({ length: 25 }, (_, i) => {
+  const t = i / 24;
+  const turn = (t * t * (3 - 2 * t)) * Math.PI * 2;
+  const from = Math.PI / 4;
+  return { x: 32 * (Math.cos(from - turn) - Math.cos(from)), y: 32 * (Math.sin(from - turn) - Math.sin(from)), rotate: (-turn * 180) / Math.PI };
+});
+
+// Little performances the stickers repeat while they lie on the page (times in ms, counted from when the
+// sticker has appeared). The first ones are spread out so that stickers rarely move together.
+type Controls = ReturnType<typeof useAnimationControls>;
+const PERFORMANCES: Record<string, { firstAfter: number; every: number; play: (c: Controls) => Promise<unknown> }> = {
+  // winds back a little, whips round once, overshoots and settles
+  star: {
+    firstAfter: 700,
+    every: 30_000,
+    play: async (c) => {
+      await c.start({ rotate: [0, -12, 374, 360], transition: { duration: 1.2, times: [0, 0.16, 0.72, 1], ease: ["easeOut", [0.5, 0, 0.2, 1], "easeInOut"] } });
+      c.set({ rotate: 0 }); // same angle, ready for the next turn
+    },
+  },
+  // the same pop it makes when it first appears, starting from a quick shrink instead of from nothing
+  heart: {
+    firstAfter: 30_000,
+    every: 30_000,
+    play: async (c) => {
+      await c.start({ scale: 0.6, rotate: -10, transition: { duration: 0.18, ease: [0.4, 0, 0.6, 1] } });
+      await c.start({ scale: 1, rotate: 0, transition: { type: "spring", stiffness: 320, damping: 14 } });
+    },
+  },
+  // a strike: two bright flickers with a jolt, then it calms down
+  flash: {
+    firstAfter: 8_000,
+    every: 20_000,
+    play: async (c) => {
+      await c.start({
+        filter: ["brightness(1)", "brightness(1.7)", "brightness(0.95)", "brightness(1.9)", "brightness(1)"],
+        scale: [1, 1.16, 1.02, 1.2, 1],
+        rotate: [0, -7, 6, -4, 0],
+        x: [0, -2, 3, -2, 0],
+        transition: { duration: 0.75, times: [0, 0.12, 0.28, 0.42, 1], ease: ["easeOut", "easeInOut", "easeOut", [0.3, 0, 0.2, 1]] },
+      });
+      c.set({ filter: "none" });
+    },
+  },
+  // rocks in a passing breeze, each swing smaller than the last
+  flower: {
+    firstAfter: 17_000,
+    every: 20_000,
+    play: (c) =>
+      c.start({
+        rotate: [0, 22, -16, 10, -5, 0],
+        scale: [1, 1.07, 1.04, 1.02, 1.01, 1],
+        transition: { duration: 2.4, times: [0, 0.18, 0.4, 0.61, 0.8, 1], ease: "easeInOut" },
+      }),
+  },
+  plane: {
+    firstAfter: 12_000,
+    every: 40_000,
+    play: async (c) => {
+      await c.start({ x: LOOP.map((p) => p.x), y: LOOP.map((p) => p.y), rotate: LOOP.map((p) => p.rotate), transition: { duration: 1.5, ease: "linear" } });
+      c.set({ x: 0, y: 0, rotate: 0 });
+    },
+  },
+};
+
 const DRAG_SESSION_KEY = "pg-sticker-dragged";
 const HINT_STICKER_ID = "heart";
 
@@ -99,6 +166,27 @@ function DraggableSticker({
   const [entered, setEntered] = useState(reduce);
   const [hovered, setHovered] = useState(false);
   const [dragging, setDragging] = useState(false);
+
+  const performance = useAnimationControls();
+  const draggingRef = useRef(false);
+  draggingRef.current = dragging;
+  useEffect(() => {
+    const act = PERFORMANCES[sticker.id];
+    if (!act || !entered || reduce) return;
+    let every = 0;
+    const play = () => {
+      if (!document.hidden && !draggingRef.current) void act.play(performance);
+    };
+    const first = window.setTimeout(() => {
+      play();
+      every = window.setInterval(play, act.every);
+    }, act.firstAfter);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(every);
+      performance.stop();
+    };
+  }, [sticker.id, entered, reduce, performance]);
 
   const visualState = dragging
     ? {
@@ -190,7 +278,9 @@ function DraggableSticker({
         }}
         className="w-full h-full will-change-transform"
       >
-        <img src={sticker.src} alt="" draggable={false} className="w-full h-full block pointer-events-none select-none" />
+        <motion.div animate={performance} className={`w-full h-full ${PERFORMANCES[sticker.id] ? "will-change-transform" : ""}`}>
+          <img src={sticker.src} alt="" draggable={false} className="w-full h-full block pointer-events-none select-none" />
+        </motion.div>
       </motion.div>
     </motion.div>
   );

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { Link } from "react-router";
-import { AnimatePresence, MotionConfig, cubicBezier, motion, useAnimationControls, useMotionValue, useReducedMotion } from "motion/react";
+import { AnimatePresence, MotionConfig, animate, cubicBezier, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import CameraDetailed from "./CameraDetailed";
 import type { CameraHandle, SlotPoint } from "./Camera3D";
 import FigmaCursor from "./FigmaCursor";
@@ -76,58 +76,65 @@ function EjectingPhoto({ p, reduce, slot }: { p: PlaygroundProject; reduce: bool
 }
 const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
 
-// Interactive spring-bouncing letter on hover
-function SpringLetter({ char, reduce }: { char: string; reduce: boolean }) {
-  const controls = useAnimationControls();
-  const isAnimatingRef = useRef(false);
-  const mountedRef = useRef(true);
-
+// ---------- the heading ----------
+// The letter under the pointer squashes down onto the baseline and its neighbours follow halfway, so a
+// dent runs along the words with the pointer; letters it has passed spring back a touch too tall.
+function TitleLetter({ char, press, onEnter, onTap }: { char: string; press: number; onEnter: () => void; onTap: () => void }) {
+  const amount = useMotionValue(0); // 0 = at rest, 1 = under the pointer, below 0 = stretched
+  const scaleY = useTransform(amount, (a) => 1 - 0.31 * a);
+  const scaleX = useTransform(amount, (a) => 1 - 0.12 * a);
+  const skewX = useTransform(amount, (a) => -10 * Math.max(0, a - 0.5));
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const triggerSpring = async () => {
-    if (reduce || isAnimatingRef.current) return;
-    isAnimatingRef.current = true;
-    try {
-      // Squat down onto the baseline (compress vertically, widen slightly)
-      await controls.start({
-        scaleY: 0.66,
-        scaleX: 1.1,
-        transition: { duration: 0.09, ease: [0.22, 1, 0.36, 1] },
-      });
-      if (!mountedRef.current) return;
-      // Spring upward off the baseline and settle back to normal size
-      await controls.start({
-        scaleY: 1,
-        scaleX: 1,
-        transition: {
-          type: "spring",
-          stiffness: 460,
-          damping: 12,
-          mass: 0.75,
-        },
-      });
-    } finally {
-      if (mountedRef.current) {
-        isAnimatingRef.current = false;
-      }
-    }
-  };
-
+    const down = press > amount.get();
+    const run = animate(amount, press, { type: "spring", stiffness: down ? 900 : 420, damping: down ? 46 : 16, restDelta: 0.001 });
+    return () => run.stop();
+  }, [press, amount]);
+  // The outer box keeps its size and catches the pointer, so a shrinking letter can't slip away from it.
   return (
-    <motion.span
-      animate={controls}
-      onPointerEnter={triggerSpring}
-      onPointerDown={triggerSpring}
-      className="inline-block cursor-default select-none will-change-transform"
-      style={{ transformOrigin: "50% 72.5%" }}
-    >
-      {char}
-    </motion.span>
+    <span className="inline-block cursor-default select-none" onPointerEnter={onEnter} onPointerDown={onTap}>
+      <motion.span className="inline-block pointer-events-none will-change-transform" style={{ scaleX, scaleY, skewX, transformOrigin: "50% 72.5%" }}>
+        {char}
+      </motion.span>
+    </span>
+  );
+}
+
+function SquashTitle({ words, reduce }: { words: string[]; reduce: boolean }) {
+  const [active, setActive] = useState<number | null>(null);
+  const release = useRef(0);
+  useEffect(() => () => window.clearTimeout(release.current), []);
+  const at = (i: number) => {
+    if (reduce) return;
+    window.clearTimeout(release.current);
+    setActive(i);
+  };
+  let n = 0;
+  return (
+    <span aria-hidden="true" className="pointer-events-auto" onPointerLeave={(e) => { if (e.pointerType !== "touch") setActive(null); }}>
+      {words.map((word, w) => (
+        <span key={word}>
+          <span className="inline-block whitespace-nowrap">
+            {word.split("").map((char) => {
+              const i = n++;
+              const d = active === null ? 9 : Math.abs(active - i);
+              return (
+                <TitleLetter
+                  key={i}
+                  char={char}
+                  press={d === 0 ? 1 : d === 1 ? 0.48 : 0}
+                  onEnter={() => at(i)}
+                  onTap={() => {
+                    at(i);
+                    release.current = window.setTimeout(() => setActive(null), 220);
+                  }}
+                />
+              );
+            })}
+          </span>
+          {w < words.length - 1 && " "}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -750,18 +757,7 @@ export default function Playground() {
           transition={{ delay: 0.76, duration: 0.5, ease: easeOut }}
           className="pg-display mt-[8px] text-[44px] md:text-[clamp(52px,8.4svh,76px)] leading-[1] font-[700] text-[var(--pg-ink)] [text-shadow:0_1px_24px_rgba(255,255,255,0.55)]"
         >
-          <span aria-hidden="true" className="pointer-events-auto">
-            {HEADING_WORDS.map((word, wordIdx) => (
-              <span key={word}>
-                <span className="inline-block whitespace-nowrap">
-                  {word.split("").map((char, charIdx) => (
-                    <SpringLetter key={`${word}-${charIdx}`} char={char} reduce={!!reduce} />
-                  ))}
-                </span>
-                {wordIdx < HEADING_WORDS.length - 1 && " "}
-              </span>
-            ))}
-          </span>
+          <SquashTitle words={HEADING_WORDS} reduce={!!reduce} />
         </motion.h1>
         <motion.p
           initial={reduce ? false : { opacity: 0, y: 14 }}
