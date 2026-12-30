@@ -3,13 +3,14 @@ import { motion, useReducedMotion, type MotionValue } from "motion/react";
 import { loadImage } from "./FabricImage";
 
 // NOT IN USE: tried on the homepage and taken off as too unusual for the site, kept in case it comes back.
-// To restore it, in Works() in App.tsx close the max-w-[1440px] container before the marquee, so the row
-// runs from one edge of the screen to the other, and replace the marquee with:
+// To restore it: commit 334e17c has the homepage as it was then. In Works() in App.tsx, close the
+// max-w-[1440px] container before the row, so it runs from one edge of the screen to the other, and use
 //   <div ref={marqueeRef} className="pt-[40px] pb-[76px] md:py-[80px]">
 //     <EdgeCarousel images={selectedWork} x={marqueeX} trackRef={trackRef} />
 //   </div>
-// The "Selected work" caption for phones then needs its own container: <div className="px-4 pb-[60px] md:pb-[24px]">,
-// and the first container pt-[60px] md:pt-[24px] instead of py-.
+// with marqueeRef, trackRef and the scroll effect that sets marqueeX from that commit. The "Selected work"
+// caption for phones then needs its own container: <div className="px-4 pb-[60px] md:pb-[24px]">, and the
+// first container pt-[60px] md:pt-[24px] instead of py-.
 
 /**
  * A row of pictures that is flat in the middle and flares open towards both edges of the screen, like

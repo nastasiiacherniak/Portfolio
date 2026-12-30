@@ -5,17 +5,19 @@ import Float from "./components/fancy/float";
 import { TextAnimate } from "./components/magicui/text-animate";
 import ToolkitKeyboard from "./ToolkitKeyboard";
 import { FabricImage, FabricStage } from "./FabricImage";
+import { UncropCarousel } from "./UncropCarousel";
 
 import imgHero from "../../images/Hero.webp";
 import imgRinesk from "../../images/Rinesk_min.webp";
 import imgFincube from "../../images/Fincube_min.webp";
 import imgBrush from "../../images/Brushbuddy_var_min.webp";
 import imgJukra from "../../images/Jukrassic Pork_min.webp";
-import imgSel1 from "../../images/1_openmind.webp";
-import imgSel2 from "../../images/2_1000+1song.webp";
-import imgSel3 from "../../images/3_svitlytsia.webp";
-import imgSel4 from "../../images/4_Pixel.webp";
-import imgSel5 from "../../images/5_Swamispath.webp";
+import imgSel1 from "@/imports/selected-work/unigift.webp";
+import imgSel2 from "@/imports/selected-work/1000-1-song.webp";
+import imgSel3 from "@/imports/selected-work/svitlytsia.webp";
+import imgSel4 from "@/imports/selected-work/boost-solutions.webp";
+import imgSel5 from "@/imports/selected-work/swamispath.webp";
+import imgSel6 from "@/imports/selected-work/medex.webp";
 import avatarBorys from "../../images/Avatar Borys Romanenko.webp";
 import avatarAnastasiia from "../../images/Avatar Anastasiia Symantieva.webp";
 import avatarOleksii from "../../images/Avatar Oleksii Vynnyk.webp";
@@ -41,11 +43,12 @@ const stageImages = projects.map((p) => ({ src: p.image, alt: p.alt }));
 
 // Selected-work showcase images, ordered by the filename numbering in /images
 const selectedWork = [
-  { src: imgSel1, label: "OpenMind", alt: "Openmind - Travel Web platform for Couchsurfers | UX & UI Design" },
+  { src: imgSel1, label: "Unigift", alt: "Unigift - Mobile app for Gift Cards | UX & UI Design" },
   { src: imgSel2, label: "1000+1 Song", alt: "1000+1song - Media Website with Ethnocultural Sings | UX & UI Design" },
   { src: imgSel3, label: "Svitlytsia", alt: "Svitlytsia - Public services One page Website for Management Company | UX & UI Design" },
-  { src: imgSel4, label: "Pixel", alt: "Pixel - Real Estate Landing page | UX & UI Design" },
+  { src: imgSel4, label: "Boost Solutions", alt: "Boost Solutions - Sales Dashboard with AI Assistant | UX & UI Design" },
   { src: imgSel5, label: "Swamispath", alt: "Swamispath - Wellness Mobile app for Coach Community | UX & UI Design" },
+  { src: imgSel6, label: "Medex", alt: "Medex - Health and Well-being Website | UX & UI Design" },
 ];
 
 // Testimonials. Ordered left→right as shown in the design; Anastasiia (index 1) is active by default.
@@ -473,31 +476,6 @@ function Works({ textColor }: { textColor: MotionValue<string> }) {
   const navigate = useNavigate();
   const [active, setActive] = useState<number | null>(null);
   const isDesktop = useMediaQuery("(min-width: 1024px)");
-  // Marquee panned by scroll: as the showcase passes through the viewport it travels
-  // from the first image (x:0) to the last (x:-overflow), revealing every image.
-  const marqueeRef = useRef<HTMLDivElement>(null);
-  const trackRef = useRef<HTMLDivElement>(null);
-  const marqueeX = useMotionValue(0);
-  useEffect(() => {
-    const update = () => {
-      const wrap = marqueeRef.current;
-      const track = trackRef.current;
-      if (!wrap || !track) return;
-      const overflow = Math.max(0, track.scrollWidth - track.clientWidth);
-      const rect = wrap.getBoundingClientRect();
-      const span = window.innerHeight;
-      const progress = Math.min(1, Math.max(0, (window.innerHeight - rect.top) / span));
-      marqueeX.set(-progress * overflow);
-    };
-    update();
-    window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-    return () => {
-      window.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
-  }, [marqueeX]);
-
   // Dynamic parallax for the hover stage image: a small, spring-smoothed offset that
   // tracks the cursor relative to the viewport center, giving a gentle "floaty" depth.
   const px = useMotionValue(0);
@@ -619,17 +597,9 @@ function Works({ textColor }: { textColor: MotionValue<string> }) {
 
         </div>
 
-        {/* Marquee */}
-        <div ref={marqueeRef} className="py-[40px] md:py-[80px] overflow-hidden -mx-4 md:-mx-[40px] lg:-mx-[84px]">
-          <motion.div
-            ref={trackRef}
-            className="flex gap-[16px] md:gap-[24px]"
-            style={{ x: marqueeX }}
-          >
-            {selectedWork.map((w, i) => (
-              <img key={i} src={w.src} alt={w.alt} loading="lazy" decoding="async" className="w-[240px] md:w-[408px] h-[180px] md:h-[300px] object-cover opacity-70 shrink-0 transition-opacity duration-300 hover:opacity-100" />
-            ))}
-          </motion.div>
+        {/* Row of selected work, moved by scroll; bleeds past the page margins */}
+        <div className="-mx-4 md:-mx-[40px] lg:-mx-[84px]">
+          <UncropCarousel images={selectedWork} />
         </div>
 
         <p className="md:hidden opacity-70 text-[14px] leading-[24px]" style={manrope}>
