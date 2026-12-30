@@ -8,6 +8,9 @@ import coffee from "@/imports/hero/hobby-coffee.webp";
 import candy from "@/imports/hero/hobby-candy.webp";
 import "./hero-hobbies.css";
 
+// NOT IN USE: taken off the homepage, kept in case it comes back. To restore it, undo the commit
+// "Remove hobby objects from the homepage hero" (it only changed Intro in App.tsx and this note).
+
 // Hobbies that surround the hero photo while it is hovered: three rows, one object on each side.
 // `name` picks the object's idle loop in hero-hobbies.css.
 const HOBBIES = [

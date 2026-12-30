@@ -4,7 +4,6 @@ import { motion, AnimatePresence, useScroll, useTransform, useMotionValue, useMo
 import Float from "./components/fancy/float";
 import { TextAnimate } from "./components/magicui/text-animate";
 import ToolkitKeyboard from "./ToolkitKeyboard";
-import { HeroHobbies, usePhotoHover } from "./HeroHobbies";
 
 import imgHero from "../../images/Hero.webp";
 import imgRinesk from "../../images/Rinesk_min.webp";
@@ -259,30 +258,21 @@ function Intro() {
   const { scrollY } = useScroll();
   const y = useTransform(scrollY, [0, 840], [0, 120]);
   const opacity = useTransform(scrollY, [0, 700], [1, 0]);
-  // Hovering the photo brings in the hobbies around it. Each layout has its own photo.
-  const phonePhoto = useRef<HTMLDivElement>(null);
-  const desktopPhoto = useRef<HTMLImageElement>(null);
-  const phone = usePhotoHover(phonePhoto);
-  const desktop = usePhotoHover(desktopPhoto);
 
   return (
     <section id="intro" style={{ position: "relative" }} className="w-full overflow-hidden">
       {/* Mobile layout */}
-      <div className="md:hidden relative pt-[64px] pb-[24px] px-4 min-h-[100svh] flex flex-col">
-        <div className="relative [perspective:1000px]" {...phone.handlers}>
-          <Float speed={0.5} amplitude={[4, 10, 6]} rotationRange={[3, 4, 2]} className="w-[240px]">
-            <motion.div
-              ref={phonePhoto}
-              initial={{ opacity: 0, scale: 1.05 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
-              className="w-[240px] h-[316px] bg-[#262d33] overflow-hidden"
-            >
-              <img src={imgHero} alt="" fetchpriority="high" decoding="async" className="w-full h-full object-cover" />
-            </motion.div>
-          </Float>
-          <HeroHobbies layout="phone" shown={phone.shown} />
-        </div>
+      <div className="md:hidden relative pt-[64px] pb-[24px] px-4 min-h-[100svh] flex flex-col [perspective:1000px]">
+        <Float speed={0.5} amplitude={[4, 10, 6]} rotationRange={[3, 4, 2]} className="w-[240px]">
+          <motion.div
+            initial={{ opacity: 0, scale: 1.05 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
+            className="w-[240px] h-[316px] bg-[#262d33] overflow-hidden"
+          >
+            <img src={imgHero} alt="" fetchpriority="high" decoding="async" className="w-full h-full object-cover" />
+          </motion.div>
+        </Float>
         <TextAnimate
           as="h1"
           animation="blurInUp"
@@ -324,7 +314,7 @@ function Intro() {
       </div>
 
       {/* Desktop layout */}
-      <div className="hidden md:block relative h-[840px] max-w-[1440px] mx-auto [perspective:1200px]" {...desktop.handlers}>
+      <div className="hidden md:block relative h-[840px] max-w-[1440px] mx-auto [perspective:1200px]">
         <Float
           speed={0.5}
           amplitude={[6, 14, 8]}
@@ -332,7 +322,6 @@ function Intro() {
           className="absolute left-[calc(50%_-_204px)] top-[152px] w-[408px] h-[536px]"
         >
           <motion.img
-            ref={desktopPhoto}
             src={imgHero}
             alt=""
             fetchpriority="high"
@@ -364,7 +353,6 @@ function Intro() {
             Based in Ukraine, available worldwide
           </motion.p>
         </motion.div>
-        <HeroHobbies layout="desktop" shown={desktop.shown} y={y} opacity={opacity} />
       </div>
     </section>
   );
