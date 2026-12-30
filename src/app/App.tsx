@@ -862,11 +862,16 @@ export function CustomCursor() {
     };
     const move = (e: MouseEvent) => { x.set(e.clientX); y.set(e.clientY); resolve(e.target as HTMLElement); };
     const over = (e: MouseEvent) => resolve(e.target as HTMLElement);
+    // A click can change what the cursor should say (Show wireframe → Show mockup) while the mouse
+    // stays still: read it again once the page has updated.
+    const click = (e: MouseEvent) => { const el = e.target as HTMLElement; requestAnimationFrame(() => { if (el.isConnected) resolve(el); }); };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseover", over);
+    window.addEventListener("click", click);
     return () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseover", over);
+      window.removeEventListener("click", click);
     };
   }, [x, y, size]);
 

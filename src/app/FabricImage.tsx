@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import { Fabric, FABRIC_MARGIN } from "./fabric";
 
-const frame: React.CSSProperties = {
+export const fabricFrame: React.CSSProperties = {
   position: "absolute", left: -FABRIC_MARGIN, top: -FABRIC_MARGIN,
   width: `calc(100% + ${FABRIC_MARGIN * 2}px)`, height: `calc(100% + ${FABRIC_MARGIN * 2}px)`,
   maxWidth: "none", pointerEvents: "none",
 };
-const load = (src: string) => { const i = new Image(); i.src = src; return i.decode().then(() => i); };
+export const loadImage = (src: string) => { const i = new Image(); i.src = src; return i.decode().then(() => i); };
 
 /** Follows the pointer across the page rather than over the element: text lies on top of the hero photo. */
 function followPointer(el: HTMLElement, fabric: () => Fabric | null) {
@@ -55,7 +55,7 @@ export function FabricImage({ src, alt, className = "", appear = "at-once", hint
 
     const start = async () => {
       try {
-        const img = await load(src);
+        const img = await loadImage(src);
         if (!live || !el.clientWidth) return;
         fabric = Fabric.create(host, 46);
         if (!fabric) return plain();
@@ -97,7 +97,7 @@ export function FabricImage({ src, alt, className = "", appear = "at-once", hint
         className="absolute inset-0 w-full h-full object-cover"
         style={{ opacity: mode === "plain" || reduce ? 1 : 0 }}
       />
-      {canvas && !reduce && <canvas ref={setHost} aria-hidden="true" style={frame} />}
+      {canvas && !reduce && <canvas ref={setHost} aria-hidden="true" style={fabricFrame} />}
     </div>
   );
 }
@@ -133,7 +133,7 @@ export function FabricStage({ images, active, onEmpty }: { images: { src: string
       f.onLost = () => setPlain(true);
       f.onRest = () => { if (f.empty) empty.current?.(); };
       f.resize(el.clientWidth, el.clientHeight);
-      images.forEach((m, i) => load(m.src).then((img) => { if (!live) return; pictures.current[i] = img; if (wanted.current === i) show(); }, () => {}));
+      images.forEach((m, i) => loadImage(m.src).then((img) => { if (!live) return; pictures.current[i] = img; if (wanted.current === i) show(); }, () => {}));
     }, { rootMargin: "600px" });
     near.observe(el.closest("section") ?? el);
     const unfollow = followPointer(el, () => (wanted.current === null ? null : fabric.current));
@@ -153,7 +153,7 @@ export function FabricStage({ images, active, onEmpty }: { images: { src: string
     <div ref={box} role={active === null ? undefined : "img"} aria-label={active === null ? undefined : images[active].alt} className="relative w-full h-full">
       {flat
         ? images.map((m, i) => <img key={m.src} src={m.src} alt="" loading="lazy" decoding="async" className="absolute inset-0 w-full h-full object-cover transition-opacity duration-300" style={{ opacity: active === i ? 1 : 0 }} />)
-        : <canvas ref={canvas} aria-hidden="true" style={frame} />}
+        : <canvas ref={canvas} aria-hidden="true" style={fabricFrame} />}
     </div>
   );
 }

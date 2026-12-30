@@ -36,7 +36,7 @@ void main() {
 
 const PICTURE = `#version 300 es
 precision highp float; precision highp sampler2D;
-in vec2 v; out vec4 o; uniform sampler2D cloth, img; uniform vec2 size; uniform vec4 box; uniform float bloom, seed, dpr;
+in vec2 v; out vec4 o; uniform sampler2D cloth, img; uniform vec2 size; uniform vec4 box; uniform vec2 origin; uniform float bloom, seed, dpr;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f *= f * (3. - 2. * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }
 float fbm(vec2 p) { float s = 0., k = .5; for (int i = 0; i < 5; i++) { s += k * noise(p); p = p * 2.07 + 17.3; k *= .5; } return s; }
@@ -54,8 +54,10 @@ void main() {
   float lit = dot(slope, normalize(vec2(-.55, -.83))) * 17.;
   col = lit < 0. ? col * (1. + max(lit, -1.) * .62) : col + (1. - col) * min(lit, 1.) * .3 * (.35 + .65 * dot(col, vec3(.3, .59, .11)));
   if (bloom < 1.) {
-    vec2 c = (px - box.xy - box.zw * .5) / min(box.z, box.w);
-    float far = length(box.zw) * .5 / min(box.z, box.w);
+    // Measured in the picture's own size, up to a point: a large one gets more torn edge, not a coarser one.
+    float unit = min(min(box.z, box.w), 460.);
+    vec2 c = (px - box.xy - origin) / unit;
+    float far = length(max(origin, box.zw - origin)) / unit;
     float torn = (fbm(c * 5. + seed) - .5) * .5 + (fbm(vec2(c.x * 26., c.y * 13.) + seed * 3.) - .5) * .22;
     float reach = bloom * (far + .42) - .16;
     float soft = mix(.14, .035, smoothstep(0., .5, bloom));
@@ -64,7 +66,7 @@ void main() {
   o = vec4(col * a, a);
 }`;
 
-type Layer = { tex: WebGLTexture; source: HTMLImageElement; bloom: number; seed: number; leaving: boolean };
+type Layer = { tex: WebGLTexture; source: HTMLImageElement; bloom: number; seconds: number; origin?: [number, number]; seed: number; leaving: boolean };
 type Program = { program: WebGLProgram; at: Record<string, WebGLUniformLocation | null> };
 
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 2.4);
@@ -178,12 +180,12 @@ export class Fabric {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
   }
 
-  /** Shows a decoded picture over the current one: blooming, or at once. */
-  show(source: HTMLImageElement, bloom = true) {
+  /** Shows a decoded picture over the current one: blooming from `origin` (px, default the middle), or at once. */
+  show(source: HTMLImageElement, bloom = true, { origin, seconds = APPEAR }: { origin?: [number, number]; seconds?: number } = {}) {
     if (this.dead || !this.w) return;
     const top = this.layers[this.layers.length - 1];
     if (top && top.source === source && !top.leaving) return;
-    const layer: Layer = { tex: this.texture(this.gl.LINEAR), source, bloom: bloom ? 0 : 1, seed: Math.random() * 40, leaving: false };
+    const layer: Layer = { tex: this.texture(this.gl.LINEAR), source, bloom: bloom ? 0 : 1, seconds, origin, seed: Math.random() * 40, leaving: false };
     this.upload(layer);
     this.layers.push(layer);
     if (bloom) this.wake(); else this.draw();
@@ -194,6 +196,14 @@ export class Fabric {
     if (this.dead) return;
     this.layers.forEach((l) => { l.leaving = true; });
     this.wake();
+  }
+
+  /** Takes the pictures away at once. */
+  clear() {
+    if (this.dead) return;
+    this.layers.forEach((l) => this.gl.deleteTexture(l.tex));
+    this.layers = [];
+    this.draw();
   }
 
   get empty() { return !this.layers.some((l) => !l.leaving); }
@@ -229,13 +239,15 @@ export class Fabric {
 
   private frame = (now: number) => {
     this.raf = 0;
-    const dt = Math.min(0.034, Math.max(0.001, (now - this.last) / 1000));
+    const real = Math.max(0.001, (now - this.last) / 1000);
+    const dt = Math.min(0.034, real); // the cloth needs small steps to stay stable
+    const bloomDt = Math.min(0.15, real); // appearing keeps its length on slow devices
     this.last = now;
     if (this.strokes.length) this.calm = 0; else this.calm += dt;
     if (this.calm < SETTLE) this.stepCloth(dt); else if (this.calm !== Infinity) this.flatten();
     let busy = this.calm < SETTLE;
     for (const l of this.layers) {
-      if (l.leaving) l.bloom -= dt / VANISH; else if (l.bloom < 1) l.bloom = Math.min(1, l.bloom + dt / APPEAR);
+      if (l.leaving) l.bloom -= bloomDt / VANISH; else if (l.bloom < 1) l.bloom = Math.min(1, l.bloom + bloomDt / l.seconds);
       busy = busy || l.leaving || l.bloom < 1;
     }
     // Drop pictures that are gone, or fully covered by a newer one.
@@ -291,6 +303,7 @@ export class Fabric {
       this.bind(p, null, this.canvas.width, this.canvas.height);
       gl.uniform4f(p.at.box, m, m, this.w, this.h);
       gl.uniform1f(p.at.bloom, l.leaving ? Math.max(0, Math.min(0.999, l.bloom)) : l.bloom >= 1 ? 1 : easeOut(l.bloom));
+      gl.uniform2f(p.at.origin, l.origin?.[0] ?? this.w / 2, l.origin?.[1] ?? this.h / 2);
       gl.uniform1f(p.at.seed, l.seed);
       gl.uniform1f(p.at.dpr, this.dpr);
       gl.uniform1i(p.at.img, 1);

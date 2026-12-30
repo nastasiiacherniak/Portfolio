@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { motion, useScroll, useTransform } from "motion/react";
 import { gallery, manrope, Reveal, Contact, CustomCursor, useMediaQuery } from "./App";
-import { ApproachVideo, MockupTapHint } from "./TouchHints";
+import { ApproachVideo } from "./TouchHints";
+import { MockupToggle } from "./MockupToggle";
 import { TextAnimate } from "./components/magicui/text-animate";
 
 import imgHero from "@/imports/brushbuddy/hero.webp";
@@ -141,51 +142,6 @@ function CaseNav() {
   );
 }
 
-// Hero mockup ⇄ wireframe toggle. The affordance is the custom cursor (it shows "Show wireframe" /
-// "Show mockup" on hover). Clicking reveals the incoming image with a circular clip that expands
-// from the exact click point — so the new image grows out of the cursor.
-function HeroShowcase({ mockup, wireframe }: { mockup: string; wireframe: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [base, setBase] = useState(mockup);
-  const [reveal, setReveal] = useState<{ src: string; x: number; y: number; r: number } | null>(null);
-  const showingWire = (reveal ? reveal.src : base) === wireframe;
-
-  const onClick = (e: React.MouseEvent) => {
-    if (reveal || !ref.current) return; // ignore clicks mid-transition
-    const rect = ref.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    // radius that reaches the farthest corner from the click point
-    const r = Math.hypot(Math.max(x, rect.width - x), Math.max(y, rect.height - y));
-    setReveal({ src: base === mockup ? wireframe : mockup, x, y, r });
-  };
-
-  return (
-    <div
-      ref={ref}
-      onClick={onClick}
-      data-cursor="label"
-      data-cursor-label={showingWire ? "Show mockup" : "Show wireframe"}
-      className="relative w-full mt-[40px] md:mt-[60px] overflow-hidden"
-    >
-      <img src={base} alt="Dental Care Ecommerce Website Design" className="w-full block" />
-      {reveal && (
-        <motion.img
-          src={reveal.src}
-          alt=""
-          aria-hidden
-          initial={{ clipPath: `circle(0px at ${reveal.x}px ${reveal.y}px)` }}
-          animate={{ clipPath: `circle(${reveal.r}px at ${reveal.x}px ${reveal.y}px)` }}
-          transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-          onAnimationComplete={() => { setBase(reveal.src); setReveal(null); }}
-          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-        />
-      )}
-      <MockupTapHint targetRef={ref} />
-    </div>
-  );
-}
-
 export default function CaseStudyBrushBuddy() {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   // Land on the case study at the very top, instantly. Explicit behavior:"instant" overrides the
@@ -226,7 +182,7 @@ export default function CaseStudyBrushBuddy() {
         </div>
 
         <Reveal>
-          <HeroShowcase mockup={imgHero} wireframe={imgHeroWire} />
+          <MockupToggle mockup={imgHero} wireframe={imgHeroWire} alt="Dental Care Ecommerce Website Design" />
         </Reveal>
       </section>
 

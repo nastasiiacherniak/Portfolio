@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { motion, useScroll, useTransform } from "motion/react";
 import { gallery, manrope, Reveal, Contact, CustomCursor, useMediaQuery } from "./App";
-import { MockupTapHint } from "./TouchHints";
+import { MockupToggle } from "./MockupToggle";
 import { TextAnimate } from "./components/magicui/text-animate";
 
 import imgHero from "@/imports/fincube/hero.webp";
@@ -139,51 +139,6 @@ function CaseNav() {
   );
 }
 
-// Hero color ⇄ grayscale toggle. The affordance is the custom cursor (it shows "Show grayscale" /
-// "Show color" on hover). Clicking reveals the incoming image with a circular clip that expands
-// from the exact click point — so the new image grows out of the cursor.
-function HeroShowcase({ color, grayscale }: { color: string; grayscale: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [base, setBase] = useState(color);
-  const [reveal, setReveal] = useState<{ src: string; x: number; y: number; r: number } | null>(null);
-  const showingGray = (reveal ? reveal.src : base) === grayscale;
-
-  const onClick = (e: React.MouseEvent) => {
-    if (reveal || !ref.current) return; // ignore clicks mid-transition
-    const rect = ref.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    // radius that reaches the farthest corner from the click point
-    const r = Math.hypot(Math.max(x, rect.width - x), Math.max(y, rect.height - y));
-    setReveal({ src: base === color ? grayscale : color, x, y, r });
-  };
-
-  return (
-    <div
-      ref={ref}
-      onClick={onClick}
-      data-cursor="label"
-      data-cursor-label={showingGray ? "Show mockup" : "Show wireframe"}
-      className="relative w-full mt-[40px] md:mt-[60px] overflow-hidden"
-    >
-      <img src={base} alt="Personal Finance Mobile App UI" className="w-full block" />
-      {reveal && (
-        <motion.img
-          src={reveal.src}
-          alt=""
-          aria-hidden
-          initial={{ clipPath: `circle(0px at ${reveal.x}px ${reveal.y}px)` }}
-          animate={{ clipPath: `circle(${reveal.r}px at ${reveal.x}px ${reveal.y}px)` }}
-          transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-          onAnimationComplete={() => { setBase(reveal.src); setReveal(null); }}
-          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-        />
-      )}
-      <MockupTapHint targetRef={ref} />
-    </div>
-  );
-}
-
 export default function CaseStudyFincube() {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   // Land on the case study at the very top, instantly (the homepage leaves scroll-behavior:smooth
@@ -223,7 +178,7 @@ export default function CaseStudyFincube() {
         </div>
 
         <Reveal>
-          <HeroShowcase color={imgHero} grayscale={imgHeroGray} />
+          <MockupToggle mockup={imgHero} wireframe={imgHeroGray} alt="Personal Finance Mobile App UI" />
         </Reveal>
       </section>
 
