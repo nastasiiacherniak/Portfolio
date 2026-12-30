@@ -960,7 +960,7 @@ export function ScrollRevealText({ text, className, style, offset = ["start 0.9"
 
 export default function App() {
   const aboutRef = useRef<HTMLElement>(null);
-  // Scroll-driven theme: t ramps 0 (dark) -> 1 (tan) as the About section passes through view.
+  // Theme: t switches 0 (dark) -> 1 (tan) while the About section fills most of the screen.
   const t = useMotionValue(0);
   const bg = useTransform(t, [0, 1], ["#33323b", "#c39e7b"]);
   const fg = useTransform(t, [0, 1], ["#fefefe", "#33323b"]);
@@ -968,7 +968,11 @@ export default function App() {
   const heroBarOpacity = useMotionValue(1);
   const worksBarOpacity = useMotionValue(0);
   const recommendationBarOpacity = useMotionValue(0);
-  const heroBarPE = useTransform(heroBarOpacity, (o) => (o > 0.05 ? "auto" : "none"));
+  // Their pale text is only readable on the dark background, so both go away with the switch to tan.
+  const onDark = ([o, tan]: number[]) => o * (1 - tan);
+  const heroBarShown = useTransform([heroBarOpacity, t], onDark);
+  const worksBarShown = useTransform([worksBarOpacity, t], onDark);
+  const heroBarPE = useTransform(heroBarShown, (o) => (o > 0.05 ? "auto" : "none"));
 
   // Returning from a case study (Back link or browser back): restore the scroll position the visitor
   // had when they opened the project. Runs before paint so there's no jump. A fresh load of "/" has
@@ -984,17 +988,18 @@ export default function App() {
     document.documentElement.style.scrollBehavior = "smooth";
     const smoothstep = (x: number) => x * x * (3 - 2 * x);
     const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-    const update = () => {
+    let tan = false;
+    const update = (e?: unknown) => {
       const vh = window.innerHeight;
       const el = aboutRef.current;
       if (el) {
         const rect = el.getBoundingClientRect();
-        // Spread each transition across a full viewport of scrolling: ramp gray -> beige as the
-        // About section enters, hold beige while it fills the screen, then ramp back to gray as it
-        // leaves. smoothstep eases the ends so the gradient flows instead of snapping.
-        const enter = (vh - rect.top) / vh;
-        const exit = rect.bottom / vh;
-        t.set(smoothstep(clamp01(Math.min(enter, exit))));
+        // Switch when the edge of About crosses the middle of the screen: a quick flip, just long
+        // enough not to flash, that never rests on a shade in between. Only scrolling animates it;
+        // the first measurements and layout changes set it at once.
+        const next = rect.top < vh / 2 && rect.bottom > vh / 2;
+        if (!(e instanceof Event && e.type === "scroll")) { tan = next; t.jump(next ? 1 : 0); }
+        else if (next !== tan) { tan = next; animate(t, next ? 1 : 0, { duration: 0.15, ease: "easeOut" }); }
       }
       // Hero bar: full while the hero fills the viewport, fades out as it scrolls away.
       const intro = document.getElementById("intro");
@@ -1049,7 +1054,7 @@ export default function App() {
       <Contact />
 
       {/* Sticky bottom bar (desktop): hero shows bio + socials on one line; Works shows the caption only */}
-      <motion.div style={{ opacity: heroBarOpacity }} className="hidden md:block fixed inset-x-0 bottom-[24px] z-40 pointer-events-none">
+      <motion.div style={{ opacity: heroBarShown }} className="hidden md:block fixed inset-x-0 bottom-[24px] z-40 pointer-events-none">
         <div className="max-w-[1440px] mx-auto px-[40px] lg:px-[84px] flex items-end justify-between gap-[24px]">
           <p className="w-[408px] text-[#bcbcbc] text-[16px] leading-[24px]" style={manrope}>
             Harnessing AI tools to design engaging UI/UX solutions that elevate web and mobile SaaS products, with 3 years of industry experience.
@@ -1061,7 +1066,7 @@ export default function App() {
           </motion.div>
         </div>
       </motion.div>
-      <motion.div style={{ opacity: worksBarOpacity }} className="hidden md:block fixed inset-x-0 bottom-[24px] z-40 pointer-events-none">
+      <motion.div style={{ opacity: worksBarShown }} className="hidden md:block fixed inset-x-0 bottom-[24px] z-40 pointer-events-none">
         <div className="max-w-[1440px] mx-auto px-[40px] lg:px-[84px]">
           <p className="w-[408px] text-[#bcbcbc] text-[16px] leading-[24px]" style={manrope}>
             Selected work 2023/26. Design solutions for commercial projects and educational cases.
