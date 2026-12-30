@@ -1,9 +1,10 @@
 import { useState, useEffect, useLayoutEffect, useRef, forwardRef } from "react";
 import { useNavigate, Link } from "react-router";
-import { motion, AnimatePresence, useScroll, useTransform, useMotionValue, useMotionTemplate, useSpring, useReducedMotion, useMotionValueEvent, type MotionValue } from "motion/react";
+import { motion, animate, AnimatePresence, useScroll, useTransform, useMotionValue, useMotionTemplate, useSpring, useReducedMotion, useMotionValueEvent, type MotionValue } from "motion/react";
 import Float from "./components/fancy/float";
 import { TextAnimate } from "./components/magicui/text-animate";
 import ToolkitKeyboard from "./ToolkitKeyboard";
+import { FabricImage, FabricStage } from "./FabricImage";
 
 import imgHero from "../../images/Hero.webp";
 import imgRinesk from "../../images/Rinesk_min.webp";
@@ -35,6 +36,8 @@ const projects: Project[] = [
   { title: "BrushBuddy", year: "2024", tags: ["Website", "E-commerce", "UI/UX Design"], image: imgBrush, to: "/work/brushbuddy", alt: "BrushBuddy - Healthcare Ecommerce Website with Oral Care Products | UX & UI Design" },
   { title: "Jukrassic Pork", year: "2023", tags: ["Redesign", "Media", "UI/UX Design"], image: imgJukra, to: "/work/jukrassic", alt: "Jukrassic Pork - Media Website Redesign for Music Band | UX & UI Design" },
 ];
+
+const stageImages = projects.map((p) => ({ src: p.image, alt: p.alt }));
 
 // Selected-work showcase images, ordered by the filename numbering in /images
 const selectedWork = [
@@ -263,16 +266,14 @@ function Intro() {
     <section id="intro" style={{ position: "relative" }} className="w-full overflow-hidden">
       {/* Mobile layout */}
       <div className="md:hidden relative pt-[64px] pb-[24px] px-4 min-h-[100svh] flex flex-col [perspective:1000px]">
-        <Float speed={0.5} amplitude={[4, 10, 6]} rotationRange={[3, 4, 2]} className="w-[240px]">
-          <motion.div
-            initial={{ opacity: 0, scale: 1.05 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
-            className="w-[240px] h-[316px] bg-[#262d33] overflow-hidden"
-          >
-            <img src={imgHero} alt="" fetchpriority="high" decoding="async" className="w-full h-full object-cover" />
-          </motion.div>
-        </Float>
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
+          className="w-[240px] h-[316px]"
+        >
+          <FabricImage src={imgHero} alt="" priority hint className="w-full h-full" />
+        </motion.div>
         <TextAnimate
           as="h1"
           animation="blurInUp"
@@ -315,21 +316,9 @@ function Intro() {
 
       {/* Desktop layout */}
       <div className="hidden md:block relative h-[840px] max-w-[1440px] mx-auto [perspective:1200px]">
-        <Float
-          speed={0.5}
-          amplitude={[6, 14, 8]}
-          rotationRange={[5, 6, 2]}
-          className="absolute left-[calc(50%_-_204px)] top-[152px] w-[408px] h-[536px]"
-        >
-          <motion.img
-            src={imgHero}
-            alt=""
-            fetchpriority="high"
-            decoding="async"
-            style={{ y }}
-            className="w-full h-full object-cover"
-          />
-        </Float>
+        <motion.div style={{ y }} className="absolute left-[calc(50%_-_204px)] top-[152px] w-[408px] h-[536px]">
+          <FabricImage src={imgHero} alt="" priority hint className="w-full h-full" />
+        </motion.div>
         <motion.div style={{ opacity }} className="absolute inset-0">
           <div className="absolute left-1/2 top-[120px] -translate-x-1/2 whitespace-nowrap">
             <TextAnimate
@@ -522,63 +511,67 @@ function Works({ textColor }: { textColor: MotionValue<string> }) {
     py.set((e.clientY - window.innerHeight / 2) * PARALLAX);
   };
   const resetParallax = () => {
-    // Snap the transform back to center instantly (before the fade-out), per spec.
     px.set(0); py.set(0);
     stageX.jump(0); stageY.jump(0);
   };
 
+  // The picture can be touched too, so leaving a project waits a moment: long enough for the
+  // pointer to cross the gap between the title and the picture.
+  const leaveTimer = useRef(0);
+  const enter = (i: number) => { if (!isDesktop) return; window.clearTimeout(leaveTimer.current); setActive(i); };
+  const leave = () => { window.clearTimeout(leaveTimer.current); leaveTimer.current = window.setTimeout(() => setActive(null), 160); };
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
+  const open = (p: Project) => {
+    if (!p.to) return;
+    // Remember where we are so returning from the case study restores this exact spot.
+    // We DON'T scroll the homepage here — the case study lands itself at the top on
+    // mount (useLayoutEffect, before paint), so there's no flash and no lost position.
+    sessionStorage.setItem("homeScroll", String(window.scrollY));
+    navigate(p.to);
+  };
+
   // The hover image is anchored to the active project: its top lines up with that project's
-  // title, while the box keeps its fixed 408×300 proportions.
-  const STAGE_H = 300;
+  // title, while the box keeps its fixed 408×300 proportions. If the previous picture is still
+  // showing, the box glides over while the new one blooms on top of it.
+  const stageTop = useMotionValue(0);
+  const stageShown = useRef(false);
   const stageParentRef = useRef<HTMLDivElement>(null);
   const titleRefs = useRef<(HTMLElement | null)[]>([]);
-  const [stageBox, setStageBox] = useState<{ top: number; height: number } | null>(null);
   useLayoutEffect(() => {
-    if (active === null || !isDesktop) { setStageBox(null); return; }
+    if (active === null || !isDesktop) return;
     const parent = stageParentRef.current;
     const cur = titleRefs.current[active];
     if (!parent || !cur) return;
-    const measure = () => {
-      const parentTop = parent.getBoundingClientRect().top;
-      const curTop = cur.getBoundingClientRect().top - parentTop;
-      setStageBox({ top: curTop, height: STAGE_H });
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [active, isDesktop]);
+    const top = () => cur.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+    const place = () => stageTop.jump(top());
+    const glide = stageShown.current ? animate(stageTop, top(), { duration: 0.6, ease: [0.22, 1, 0.36, 1] }) : null;
+    if (!glide) place();
+    stageShown.current = true;
+    window.addEventListener("resize", place);
+    return () => { glide?.stop(); window.removeEventListener("resize", place); };
+  }, [active, isDesktop, stageTop]);
 
   return (
-    <motion.section id="work" className="w-full" style={{ color: textColor }}>
+    <motion.section id="work" className="w-full overflow-x-clip" style={{ color: textColor }}>
       <div className="max-w-[1440px] mx-auto px-4 md:px-[40px] lg:px-[84px] py-[60px] md:py-[24px]">
         <div ref={stageParentRef} className="relative flex flex-col md:pt-[60px] md:pb-[120px] gap-[40px]">
           {/* Desktop hover image stage — anchored to the active project, drifts with the cursor */}
-          <div className="hidden lg:block absolute right-0 top-0 bottom-0 w-[408px] pointer-events-none">
-            <AnimatePresence>
-              {active !== null && stageBox && (
-                <motion.div
-                  key={`stage-${active}`}
-                  className="absolute right-0 w-[408px]"
-                  style={{ top: stageBox.top, height: stageBox.height, x: stageX, y: stageY }}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  <img
-                    src={projects[active].image}
-                    alt={projects[active].alt}
-                    loading="lazy"
-                    decoding="async"
-                    className="w-full h-full object-cover"
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
+          {isDesktop && (
+            <motion.div
+              className={`absolute right-0 w-[408px] h-[300px] ${active === null ? "pointer-events-none" : "cursor-pointer"}`}
+              style={{ top: stageTop, x: stageX, y: stageY }}
+              data-cursor="expand"
+              onMouseEnter={() => active !== null && enter(active)}
+              onMouseMove={trackParallax}
+              onMouseLeave={leave}
+              onClick={() => active !== null && open(projects[active])}
+            >
+              <FabricStage images={stageImages} active={active} onEmpty={() => { stageShown.current = false; resetParallax(); }} />
+            </motion.div>
+          )}
 
-          {/* Project list — viewport-centered */}
-          <div className="flex flex-col items-center md:gap-[80px] lg:gap-[120px] relative">
+          {/* Project list — viewport-centered. Lies over the picture, but lets the pointer through beside the links. */}
+          <div className="flex flex-col items-center md:gap-[80px] lg:gap-[120px] relative pointer-events-none">
             {projects.map((p, i) => (
               <motion.a
                 key={p.title}
@@ -586,17 +579,13 @@ function Works({ textColor }: { textColor: MotionValue<string> }) {
                 onClick={(e) => {
                   if (!p.to) return;
                   e.preventDefault();
-                  // Remember where we are so returning from the case study restores this exact spot.
-                  // We DON'T scroll the homepage here — the case study lands itself at the top on
-                  // mount (useLayoutEffect, before paint), so there's no flash and no lost position.
-                  sessionStorage.setItem("homeScroll", String(window.scrollY));
-                  navigate(p.to);
+                  open(p);
                 }}
                 data-cursor="project"
-                onMouseEnter={() => isDesktop && setActive(i)}
+                onMouseEnter={() => enter(i)}
                 onMouseMove={trackParallax}
-                onMouseLeave={() => { if (!isDesktop) return; resetParallax(); setActive(null); }}
-                className="w-full max-w-[408px] py-[32px] md:py-[60px] flex flex-col items-center gap-[16px] md:gap-[24px] cursor-pointer"
+                onMouseLeave={leave}
+                className="w-full max-w-[408px] py-[32px] md:py-[60px] flex flex-col items-center gap-[16px] md:gap-[24px] cursor-pointer pointer-events-auto"
                 animate={{ opacity: !isDesktop || active === null || active === i ? 1 : 0.35 }}
                 transition={{ duration: 0.4 }}
               >
@@ -604,7 +593,7 @@ function Works({ textColor }: { textColor: MotionValue<string> }) {
                     Keep the 408×300 proportion at every size: fixed 408×300 from ~440px up
                     (capped by max-w-[408px]); below that it scales down with the side margins
                     while preserving the aspect ratio. */}
-                <img src={p.image} alt={p.alt} loading="lazy" decoding="async" className="lg:hidden order-last w-full max-w-[408px] aspect-[408/300] object-cover" />
+                <FabricImage src={p.image} alt={p.alt} appear="in-view" className="lg:hidden order-last w-full max-w-[408px] aspect-[408/300]" />
                 <div
                   ref={(el) => { titleRefs.current[i] = el; }}
                   className="flex items-end justify-center w-full gap-[12px] md:gap-[24px] lg:gap-[56px]"
@@ -1064,9 +1053,13 @@ export default function App() {
     update();
     window.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
+    // The first measurement can come before styles and fonts have settled, so follow the page's height too.
+    const ro = new ResizeObserver(update);
+    ro.observe(document.documentElement);
     return () => {
       window.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
+      ro.disconnect();
     };
   }, [t, heroBarOpacity, worksBarOpacity, recommendationBarOpacity]);
 
