@@ -103,6 +103,13 @@ export function develop() {
   tone(t + 0.12, { freq: 1318.5, level: 0.09, attack: 0.01, decay: 1.4 });
 }
 
+/** A secret found: three quick rising plucks. */
+export function found() {
+  const c = audio(); if (!c) return;
+  const t = c.currentTime + 0.005;
+  [659.3, 880, 1318.5].forEach((freq, i) => tone(t + i * 0.07, { type: "triangle", freq, level: 0.11 - i * 0.02, attack: 0.004, decay: 0.28 }));
+}
+
 /** Sticker picked up: subtle peel brush + light upward pop. */
 export function stickerPickup() {
   const c = audio(); if (!c) return;

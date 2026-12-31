@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { motion, useAnimationControls } from "motion/react";
+import { animate, motion, useAnimationControls, useMotionValue } from "motion/react";
 import flashSvg from "../../Stickers/Flash.svg";
 import flowerSvg from "../../Stickers/Flower.svg";
 import heartSvg from "../../Stickers/Heart.svg";
@@ -71,6 +71,8 @@ const STICKERS: StickerSpec[] = [
     delay: 1.34,
   },
 ];
+
+export const stickerPosition = (id: string) => STICKERS.find((s) => s.id === id)!.posClass;
 
 // A loop-the-loop for the plane: it sets off where its nose points (up and right), climbs over backwards
 // and lands exactly where it started. Offsets in px, nose following the path.
@@ -147,10 +149,12 @@ type DraggableStickerProps = {
   zIndex: number;
   constraintsRef: RefObject<HTMLElement | null>;
   reduce: boolean;
+  home: number;
   hintActive: boolean;
   onHintTargetEntered?: () => void;
   onHintComplete?: () => void;
   onInteract: (id: string) => void;
+  onMoved?: (id: string, off: boolean) => void;
 };
 
 function DraggableSticker({
@@ -158,14 +162,34 @@ function DraggableSticker({
   zIndex,
   constraintsRef,
   reduce,
+  home,
   hintActive,
   onHintTargetEntered,
   onHintComplete,
   onInteract,
+  onMoved,
 }: DraggableStickerProps) {
+  const ref = useRef<HTMLDivElement>(null);
   const [entered, setEntered] = useState(reduce);
   const [hovered, setHovered] = useState(false);
   const [dragging, setDragging] = useState(false);
+
+  // How far it has been dragged; it goes back to its place each time `home` changes.
+  const x = useMotionValue(0), y = useMotionValue(0);
+  useEffect(() => {
+    if (!home) return;
+    off.current = false;
+    if (reduce) { x.jump(0); y.jump(0); return; }
+    const runs = [x, y].map((v) => animate(v, 0, { type: "spring", stiffness: 260, damping: 26 }));
+    return () => runs.forEach((r) => r.stop());
+  }, [home, reduce, x, y]);
+
+  // Tells when it leaves its place far enough to show what is under it, and when it comes back.
+  const off = useRef(false);
+  const checkPlace = (size: number) => {
+    const now = Math.hypot(x.get(), y.get()) > size * 0.6;
+    if (now !== off.current) onMoved?.(sticker.id, (off.current = now));
+  };
 
   const performance = useAnimationControls();
   const draggingRef = useRef(false);
@@ -218,6 +242,7 @@ function DraggableSticker({
 
   return (
     <motion.div
+      ref={ref}
       drag
       dragConstraints={constraintsRef}
       dragElastic={0.08}
@@ -235,14 +260,16 @@ function DraggableSticker({
         onInteract(sticker.id);
         stickerPickup();
       }}
+      onDrag={() => checkPlace(ref.current?.offsetWidth ?? 72)}
       onDragEnd={() => {
+        checkPlace(ref.current?.offsetWidth ?? 72);
         setDragging(false);
         stickerDrop();
       }}
       data-cursor-label={dragging ? undefined : "Drag me"}
       aria-label={`${sticker.label}, draggable`}
       role="img"
-      style={{ zIndex }}
+      style={{ zIndex, x, y }}
       className={`pointer-events-auto absolute size-[48px] md:size-[72px] touch-none select-none cursor-grab active:cursor-grabbing ${sticker.posClass}`}
     >
       <motion.div
@@ -289,9 +316,13 @@ function DraggableSticker({
 export default function PlaygroundStickers({
   constraintsRef,
   reduce,
+  home = 0,
+  onMoved,
 }: {
   constraintsRef: RefObject<HTMLElement | null>;
   reduce: boolean;
+  home?: number; // change it to send every sticker back to its place
+  onMoved?: (id: string, off: boolean) => void; // a sticker has left its place, or is back on it
 }) {
   const [order, setOrder] = useState<string[]>(() => STICKERS.map((s) => s.id));
   const [hintActive, setHintActive] = useState(false);
@@ -354,10 +385,12 @@ export default function PlaygroundStickers({
             zIndex={order.indexOf(sticker.id) + 1}
             constraintsRef={constraintsRef}
             reduce={reduce}
+            home={home}
             hintActive={isHintTarget && hintActive}
             onHintTargetEntered={isHintTarget ? scheduleHint : undefined}
             onHintComplete={isHintTarget ? () => setHintActive(false) : undefined}
             onInteract={handleInteract}
+            onMoved={onMoved}
           />
         );
       })}

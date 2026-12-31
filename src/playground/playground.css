@@ -337,6 +337,24 @@
   to { transform: translateY(0); }
 }
 
+/* ---- secrets: small 3D finds ---- */
+.pg-secret img {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pg-secret:hover img { transform: scale(1.08) rotate(-4deg); }
+.pg-secret::before { content: ""; position: absolute; inset: -8px; } /* easier to tap */
+.pg-secret-dot { width: 7px; height: 7px; border-radius: 999px; background: rgba(20, 20, 20, 0.28); }
+@media (prefers-reduced-motion: no-preference) {
+  .pg-secret.is-hint img { animation: pg-secret-hint 6s ease-in-out 3s infinite; }
+  .pg-secret.is-hint:hover img { animation: none; }
+}
+@keyframes pg-secret-hint {
+  0%, 12%, 100% { transform: rotate(0); }
+  3% { transform: rotate(-9deg) scale(1.06); }
+  6% { transform: rotate(8deg) scale(1.06); }
+  9% { transform: rotate(-4deg); }
+}
+
 /* Opened photo backdrop: lightweight tinted scrim (avoids expensive per-frame backdrop-filter
    re-sampling over the WebGL canvas while the dialog, tabs, or cursor animate). */
 .pg-backdrop {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { AnimatePresence, MotionConfig, animate, cubicBezier, motion, useMotionValue, useReducedMotion, useTransform } from "motion/react";
 import CameraDetailed from "./CameraDetailed";
@@ -6,10 +6,12 @@ import type { CameraHandle, SlotPoint } from "./Camera3D";
 import FigmaCursor from "./FigmaCursor";
 import PlaygroundStickers from "./PlaygroundStickers";
 import { PROJECTS, CAMERA_COLORS, type CameraColorId, type PlaygroundProject } from "./projects";
-import { shutter as shutterSound, eject as ejectSound, develop as developSound, stickerPickup, stickerDrop, isMuted, setMuted } from "./sound";
+import { shutter as shutterSound, eject as ejectSound, develop as developSound, found as foundSound, stickerPickup, stickerDrop, isMuted, setMuted } from "./sound";
 import dragDots from "../../Isons_svg/re-order-dots-horizontal-16-regular.svg";
 import { SEASONS, SeasonBackdrop, SeasonIcon, nextSeason, savedSeason, saveSeason } from "./Seasons";
 import { Weather } from "./Weather";
+import { HELLO, SECRETS, Secret, SecretFlight, SecretTray, SecretsUnderStickers, useRoomForCorner, type SecretId } from "./Secrets";
+import imgHello from "../../images/Hero.webp";
 import "./playground.css";
 
 /* Playground: a playful second portfolio. A 3D instant camera hangs in the air over a meadow; each Snap
@@ -17,7 +19,8 @@ import "./playground.css";
  * out of the camera, develops, and joins a fanned row in the bottom-left corner. Opening a photo zooms
  * it to the centre over a blurred scene, with the project image on the left and its story (Project
  * Info / Approach / Results) on the right. Each printed photo has a tab with a drag handle, so it can be
- * moved anywhere on the page. The page uses its own Figma-style cursor, which names the control under
+ * moved anywhere on the page. Six secrets are hidden around the page (see Secrets.tsx); whoever finds them
+ * all gets one more photo from the camera, with a hello. The page uses its own Figma-style cursor, which names the control under
  * the pointer. */
 
 const TILTS = [-6, 4, -3, 5]; // each photo's resting angle in the row
@@ -27,6 +30,11 @@ const DEVELOP_MS = 3400;
 // Photo size in the row (and while ejecting, so the hand-off is seamless), and how much they overlap.
 const PHOTO_W = "w-[84px] md:w-[108px] lg:w-[96px] xl:w-[140px] hd:w-[170px] 2xl:w-[180px]";
 const PHOTO_OVERLAP = "-ml-[12px] lg:-ml-[14px] xl:-ml-[40px] hd:-ml-[50px] 2xl:-ml-[54px]";
+// On phones the secret photo joins the row: five photos move closer together to fit the screen.
+const PHOTO_OVERLAP_FIVE = "-ml-[clamp(18px,calc((432px-100vw)/4),30px)]";
+
+type Print = Pick<PlaygroundProject, "id" | "title" | "type" | "photo">; // what an instant photo shows
+const HELLO_TILT = 4;
 
 type Toast = { id: number; text: string } | null;
 
@@ -34,7 +42,7 @@ const HEADING_WORDS = ["Snap", "my", "work"];
 
 // A print sliding out of the film slot. It follows the camera as it floats, at the slot's own angle, and
 // straightens up once it's free, just before it flies to the row.
-function EjectingPhoto({ p, reduce, slot }: { p: PlaygroundProject; reduce: boolean; slot: () => SlotPoint }) {
+function EjectingPhoto({ p, reduce, slot }: { p: Print; reduce: boolean; slot: () => SlotPoint }) {
   const ref = useRef<HTMLDivElement>(null);
   const x = useMotionValue(0), y = useMotionValue(0), rotate = useMotionValue(0), skewX = useMotionValue(0);
   const clipPath = useMotionValue("inset(0 0 100% 0)");
@@ -141,7 +149,7 @@ function SquashTitle({ words, reduce }: { words: string[]; reduce: boolean }) {
 
 // ---------- an instant photo ----------
 // `covered`: the next photo in the row overlaps this one, so the caption keeps clear of that edge.
-function PhotoFace({ p, developing, compact, covered }: { p: PlaygroundProject; developing: boolean; compact?: boolean; covered?: boolean }) {
+function PhotoFace({ p, developing, compact, covered }: { p: Print; developing: boolean; compact?: boolean; covered?: boolean }) {
   return (
     <>
       <div className="aspect-square overflow-hidden rounded-[2px] bg-[#1c1f17]">
@@ -163,7 +171,7 @@ const EDGE = 6; // px kept between a moved photo and the page edge
 const TAB_ROOM = 44; // px above the card for its tab (and hover lift), so the handle can't be pushed off the top
 
 type PhotoSlotProps = {
-  p: PlaygroundProject;
+  p: Print;
   tilt: number;
   z: number;
   isOpen: boolean;
@@ -171,6 +179,7 @@ type PhotoSlotProps = {
   covered: boolean;
   free: boolean; // moved out of the row
   lead: boolean; // first photo still in the row (no overlap margin)
+  overlap: string;
   reduce: boolean;
   boundsRef: RefObject<HTMLElement | null>;
   cardRef: (el: HTMLButtonElement | null) => void;
@@ -178,7 +187,7 @@ type PhotoSlotProps = {
   onLift: () => void;
 };
 
-function PhotoSlot({ p, tilt, z, isOpen, developing, covered, free, lead, reduce, boundsRef, cardRef, onOpen, onLift }: PhotoSlotProps) {
+function PhotoSlot({ p, tilt, z, isOpen, developing, covered, free, lead, overlap, reduce, boundsRef, cardRef, onOpen, onLift }: PhotoSlotProps) {
   const liRef = useRef<HTMLLIElement>(null);
   const offset = useRef({ x: 0, y: 0 }); // how far the photo has been moved from its slot in the row
   const anchor = useRef<{ x: number; y: number } | null>(null); // the slot's last page position
@@ -276,7 +285,7 @@ function PhotoSlot({ p, tilt, z, isOpen, developing, covered, free, lead, reduce
     <li
       ref={liRef}
       data-dragging={dragging || undefined}
-      className={`pg-slot ${PHOTO_W} ${free ? "absolute left-0 bottom-0" : `relative ${lead ? "" : PHOTO_OVERLAP}`} ${dragging ? "z-50" : "z-[var(--z)] hover:z-30 focus-within:z-30"}`}
+      className={`pg-slot ${PHOTO_W} ${free ? "absolute left-0 bottom-0" : `relative ${lead ? "" : overlap}`} ${dragging ? "z-50" : "z-[var(--z)] hover:z-30 focus-within:z-30"}`}
       style={{ ["--z" as string]: z }}
     >
       {isOpen ? (
@@ -299,7 +308,7 @@ function PhotoSlot({ p, tilt, z, isOpen, developing, covered, free, lead, reduce
             onClick={onOpen}
             aria-label={`Open ${p.title}, ${p.type}`}
             aria-haspopup="dialog"
-            data-cursor-label={`Open ${p.title}`}
+            data-cursor-label={p.id === HELLO.id ? "Open photo" : `Open ${p.title}`}
             className="block w-full p-[7%] pb-[4%] rounded-[4px]"
           >
             <PhotoFace p={p} developing={developing} compact covered={covered} />
@@ -388,11 +397,10 @@ function Slideshow({ slides }: { slides: { src: string; alt: string }[] }) {
 }
 
 // ---------- opened photo ----------
-function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number; onClose: () => void }) {
-  const [tab, setTab] = useState(0);
+// The photo grown into a dialog: a picture on the left, `children` on the right.
+function PhotoDialog({ id, tilt, closeLabel, picture, onClose, children }: { id: string; tilt: number; closeLabel: string; picture: ReactNode; onClose: () => void; children: ReactNode }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const tabsRef = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     closeRef.current?.focus({ preventScroll: true });
@@ -410,20 +418,11 @@ function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number;
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const onTabKey = (e: ReactKeyboardEvent) => {
-    const n = p.sections.length;
-    const next = e.key === "ArrowRight" ? (tab + 1) % n : e.key === "ArrowLeft" ? (tab - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
-    if (next < 0) return;
-    e.preventDefault();
-    setTab(next);
-    tabsRef.current[next]?.focus();
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-8">
       <motion.button
         type="button"
-        aria-label="Close project"
+        aria-label={closeLabel}
         tabIndex={-1}
         className="pg-backdrop absolute inset-0 cursor-default"
         initial={{ opacity: 0 }}
@@ -436,8 +435,8 @@ function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number;
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={`pg-title-${p.id}`}
-        layoutId={`photo-${p.id}`}
+        aria-labelledby={`pg-title-${id}`}
+        layoutId={`photo-${id}`}
         initial={{ rotate: tilt }}
         animate={{ rotate: 0 }}
         exit={{ rotate: tilt }}
@@ -458,7 +457,7 @@ function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number;
         </button>
         <div className="overflow-y-auto overscroll-contain p-[10px] md:p-[16px] flex flex-col md:grid md:grid-cols-[1.05fr_1fr] gap-[16px] md:gap-[28px]">
           <motion.div layout="position" className="shrink-0 overflow-hidden rounded-[3px] bg-[#1c1f17] aspect-[4/3] md:aspect-auto md:min-h-[460px]">
-            <Slideshow slides={[{ src: p.hero, alt: p.alt }, ...p.gallery]} />
+            {picture}
           </motion.div>
           <motion.div
             className="flex flex-col px-[6px] pb-[8px] md:py-[12px] md:pr-[12px]"
@@ -466,6 +465,28 @@ function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number;
             animate={{ opacity: 1, transition: { delay: 0.22, duration: 0.3 } }}
             exit={{ opacity: 0, transition: { duration: 0.12 } }}
           >
+            {children}
+          </motion.div>
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number; onClose: () => void }) {
+  const [tab, setTab] = useState(0);
+  const tabsRef = useRef<(HTMLButtonElement | null)[]>([]);
+  const onTabKey = (e: ReactKeyboardEvent) => {
+    const n = p.sections.length;
+    const next = e.key === "ArrowRight" ? (tab + 1) % n : e.key === "ArrowLeft" ? (tab - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (next < 0) return;
+    e.preventDefault();
+    setTab(next);
+    tabsRef.current[next]?.focus();
+  };
+
+  return (
+    <PhotoDialog id={p.id} tilt={tilt} closeLabel="Close project" onClose={onClose} picture={<Slideshow slides={[{ src: p.hero, alt: p.alt }, ...p.gallery]} />}>
             <p className="uppercase tracking-[0.14em] text-[11px] md:text-[12px] text-[var(--pg-ink-soft)] pt-[2px] md:pt-[16px] md:pr-[56px]">{p.type} · {p.year}</p>
             <h2 id={`pg-title-${p.id}`} className="pg-display text-[34px] md:text-[48px] leading-[1.02] font-[650] mt-[6px]">{p.title}</h2>
 
@@ -510,10 +531,40 @@ function PhotoDetail({ p, tilt, onClose }: { p: PlaygroundProject; tilt: number;
             <Link to={p.to} data-cursor-label="Click on me" className="mt-auto pt-[24px] self-start text-[14px] font-medium underline underline-offset-4 decoration-[var(--pg-ink)]/40 hover:decoration-[var(--pg-ink)]">
               Open the full case study →
             </Link>
-          </motion.div>
+    </PhotoDialog>
+  );
+}
+
+// The prize for the full set of secrets.
+function HelloDetail({ onClose }: { onClose: () => void }) {
+  return (
+    <PhotoDialog
+      id={HELLO.id}
+      tilt={HELLO_TILT}
+      closeLabel="Close photo"
+      onClose={onClose}
+      picture={
+        <div className="relative w-full h-full">
+          <img src={imgHello} alt="Anastasiia Cherniak sitting on stone steps by a river" className="absolute inset-0 w-full h-full object-cover object-[50%_27%] md:object-[50%_60%]" />
         </div>
-      </motion.div>
-    </div>
+      }
+    >
+      <p className="uppercase tracking-[0.14em] text-[11px] md:text-[12px] text-[var(--pg-ink-soft)] pt-[2px] md:pt-[16px] md:pr-[56px]">Secret photo</p>
+      <h2 id={`pg-title-${HELLO.id}`} className="pg-display text-[34px] md:text-[48px] leading-[1.02] font-[650] mt-[6px]">You found me!</h2>
+      <p className="mt-[14px] md:mt-[18px] text-[17px] md:text-[19px] leading-[1.5]">Let's work together.</p>
+      <p className="mt-[22px] md:mt-[30px] text-[14px] text-[var(--pg-ink-soft)]">You also found a few things I love:</p>
+      <ul className="mt-[12px] grid grid-cols-3 gap-x-[8px] gap-y-[14px]">
+        {SECRETS.map((s) => (
+          <li key={s.id} className="flex flex-col items-center gap-[4px] text-[12px] md:text-[13px] font-medium">
+            <img src={s.src} alt="" className="size-[56px] md:size-[68px] object-contain [filter:drop-shadow(0_2px_4px_rgba(20,40,10,0.18))]" />
+            {s.name}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-auto pt-[24px]">
+        <a href="https://www.linkedin.com/in/stasiiacher" target="_blank" rel="noopener noreferrer" data-cursor-label="Click on me" className="pg-btn-dark inline-flex items-center h-[46px] px-[24px] rounded-full text-[13px] uppercase tracking-[0.12em] font-medium">Write to me on LinkedIn</a>
+      </div>
+    </PhotoDialog>
   );
 }
 
@@ -538,6 +589,13 @@ export default function Playground() {
   const [season, setSeason] = useState(savedSeason); // what the button shows
   const [scene, setScene] = useState(season); // what the backdrop shows (follows once the photo is ready)
   const [tipFor, setTipFor] = useState<string | null>(null); // swatch name shown briefly after a tap
+  const [found, setFound] = useState<SecretId[]>([]);
+  const [movedStickers, setMovedStickers] = useState<string[]>([]); // these show what is under them
+  const [landed, setLanded] = useState<SecretId[]>([]); // found ones that have reached the collection
+  const [flights, setFlights] = useState<{ id: SecretId; from: DOMRect }[]>([]);
+  const [hello, setHello] = useState<"no" | "due" | "printing" | "printed">("no"); // the secret photo
+  const [round, setRound] = useState(0); // goes up with every reset
+  const corner = useRoomForCorner();
   const timers = useRef<number[]>([]);
   const finish = CAMERA_COLORS.find((c) => c.id === color)!;
 
@@ -579,9 +637,13 @@ export default function Playground() {
     cameraRef.current?.shutter();
     shutterSound();
     if (!next) { say("All four are printed — tap a photo to open"); return; }
+    say(`Printing “${next.title}”…`);
+    print(next, () => setPrinted((p) => [...p, next.id]), `“${next.title}” is ready — tap to open`);
+  };
+  // Runs a photo through the camera; `onOut` adds it to the page once it has left the slot.
+  const print = (next: Print, onOut: () => void, readyText: string) => {
     setBusy(true);
     setPrintingId(next.id);
-    say(`Printing “${next.title}”…`);
     later(reduce ? 0 : 260, () => {
       ejectSound(EJECT_MS);
       setEjecting(next.id);
@@ -589,7 +651,7 @@ export default function Playground() {
     // the photo leaves the camera and flies to the row, still blank; then it develops
     later((reduce ? 0 : 260) + EJECT_MS + 250, () => {
       setDeveloping((d) => [...d, next.id]);
-      setPrinted((p) => [...p, next.id]);
+      onOut();
       setEjecting(null);
       setPrintingId(null);
       setBusy(false);
@@ -599,9 +661,38 @@ export default function Playground() {
     later((reduce ? 0 : 260) + EJECT_MS + 1100, () => setDeveloping((d) => d.filter((x) => x !== next.id)));
     later((reduce ? 0 : 260) + EJECT_MS + 1100 + (reduce ? 600 : DEVELOP_MS), () => {
       developSound();
-      say(`“${next.title}” is ready — tap to open`);
+      say(readyText);
     });
   };
+
+  const findSecret = (id: SecretId, from: DOMRect) => {
+    if (found.includes(id) || openId) return;
+    const n = found.length + 1;
+    foundSound();
+    setFound([...found, id]);
+    setFlights((f) => [...f, { id, from }]);
+    say(n === SECRETS.length ? "All six secrets found! One more photo is coming" : n === 1 ? "1 of 6 secrets found. Look under the stickers" : `${n} of ${SECRETS.length} secrets found`);
+  };
+  const stickerMoved = useCallback((id: string, off: boolean) => setMovedStickers((m) => (off ? [...m.filter((x) => x !== id), id] : m.filter((x) => x !== id))), []);
+  const secretLanded = (id: SecretId) => {
+    setFlights((f) => f.filter((x) => x.id !== id));
+    setLanded((l) => (l.includes(id) ? l : [...l, id]));
+  };
+  useEffect(() => {
+    if (landed.length === SECRETS.length) setHello((h) => (h === "no" ? "due" : h));
+  }, [landed]);
+  // The secret photo waits until the camera is free and no photo is open.
+  useEffect(() => {
+    if (hello !== "due" || busy || openId) return;
+    const t = window.setTimeout(() => {
+      setHello("printing");
+      cameraRef.current?.shutter();
+      shutterSound();
+      print(HELLO, () => setHello("printed"), "A photo just for you — tap to open");
+    }, 700);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hello, busy, openId]);
 
   const close = useCallback(() => {
     const id = openId;
@@ -646,7 +737,13 @@ export default function Playground() {
   const reset = () => {
     timers.current.forEach(clearTimeout);
     timers.current = [];
-    if (printed.length === 0 && !busy && !ejecting) {
+    setRound((r) => r + 1); // stickers go back to their places
+    setFound([]);
+    setMovedStickers([]);
+    setLanded([]);
+    setFlights([]);
+    setHello("no");
+    if (found.length === 0 && printed.length === 0 && !busy && !ejecting) {
       say("Press Snap to print my projects");
       return;
     }
@@ -661,11 +758,40 @@ export default function Playground() {
     say("Reset — press Snap to print again");
   };
   const open = PROJECTS.find((p) => p.id === openId);
-  const ejectProject = PROJECTS.find((p) => p.id === ejecting);
-  const lensProject =
-    (printingId ? PROJECTS.find((p) => p.id === printingId) : undefined) ??
+  const prints: Print[] = [...PROJECTS, HELLO];
+  const ejectProject = prints.find((p) => p.id === ejecting);
+  const lensProject: Print =
+    (printingId ? prints.find((p) => p.id === printingId) : undefined) ??
     PROJECTS.find((p) => !printed.includes(p.id)) ??
     PROJECTS[PROJECTS.length - 1];
+
+  // The secret photo lies in the bottom-right corner; phones have no room there, so it ends the row.
+  const helloOut = hello === "printed";
+  const row = helloOut && !corner ? [...printed, HELLO.id] : printed;
+  const photo = (id: string, group: string[]) => {
+    const inRow = group.filter((x) => !lifted.includes(x));
+    const top = lifted.indexOf(id), free = top >= 0, i = group.indexOf(id);
+    return (
+      <PhotoSlot
+        key={id}
+        p={prints.find((x) => x.id === id)!}
+        tilt={id === HELLO.id ? HELLO_TILT : TILTS[i % TILTS.length]}
+        z={free ? 10 + top : i + 1}
+        isOpen={openId === id}
+        developing={developing.includes(id)}
+        covered={!free && inRow[inRow.length - 1] !== id}
+        free={free}
+        lead={inRow[0] === id}
+        overlap={group.length > PROJECTS.length ? PHOTO_OVERLAP_FIVE : PHOTO_OVERLAP}
+        reduce={!!reduce}
+        boundsRef={mainRef}
+        cardRef={(el) => { cardRefs.current[id] = el; }}
+        onOpen={() => setOpenId(id)}
+        onLift={() => lift(id)}
+      />
+    );
+  };
+  const secret = { found, onFind: findSecret, delay: round ? 0.6 : 1.9, reduce: !!reduce };
 
   const easeOut = [0.22, 1, 0.36, 1] as const;
 
@@ -736,6 +862,9 @@ export default function Playground() {
 
       {/* headline: text elements appear one by one */}
       <section className="relative z-10 text-center px-4 mt-[18px] md:mt-[8px] pointer-events-none">
+        <span className="relative inline-block">
+        {/* the first secret, half tucked behind the label */}
+        <Secret key={round} id="paint" {...secret} hint className="absolute right-full top-1/2 -mr-[16px] md:-mr-[20px] -mt-[26px] md:-mt-[33px] w-[40px] md:w-[48px]" />
         <motion.span
           initial={reduce ? false : { opacity: 0, y: 12, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -771,6 +900,7 @@ export default function Playground() {
           </svg>
           <span className="sr-only">Playground</span>
         </motion.span>
+        </span>
         <motion.h1
           aria-label="Snap my work"
           initial={reduce ? false : { opacity: 0, y: 16 }}
@@ -798,6 +928,8 @@ export default function Playground() {
         transition={{ delay: 0.22, duration: 0.85, ease: easeOut }}
         className="pg-stage relative z-10 mx-auto aspect-[1.22/1] pointer-events-none"
       >
+        {/* only a bit of this one shows from behind the camera */}
+        <Secret key={round} id="scooter" {...secret} belowCamera className="absolute left-[14.5%] top-[27%] w-[15%] -rotate-6" />
         <CameraDetailed
           ref={cameraRef}
           body={finish.detailed}
@@ -905,6 +1037,7 @@ export default function Playground() {
           className="pg-scene-count text-[12px] font-medium"
         >
           {printed.length} of {PROJECTS.length} printed
+          {found.length > 0 && <span data-secret-slot="any" className="md:hidden"> · {found.length} of {SECRETS.length} secrets</span>}
         </motion.p>
       </div>
 
@@ -915,36 +1048,22 @@ export default function Playground() {
           They lie under the camera, controls and stickers; only a new print flying from the camera to
           the row passes over them. */}
       <ol aria-label="Printed projects" data-below-camera className={`absolute ${landing ? "z-30" : "z-[5]"} left-1/2 -translate-x-1/2 md:left-[24px] md:translate-x-0 lg:left-[16px] xl:left-[32px] bottom-[16px] md:bottom-[28px] flex items-end`}>
-        {printed.map((id, i) => {
-          const p = PROJECTS.find((x) => x.id === id)!;
-          const inRow = printed.filter((x) => !lifted.includes(x));
-          const top = lifted.indexOf(id);
-          const free = top >= 0;
-          return (
-            <PhotoSlot
-              key={id}
-              p={p}
-              tilt={TILTS[i % TILTS.length]}
-              z={free ? 10 + top : i + 1}
-              isOpen={openId === id}
-              developing={developing.includes(id)}
-              covered={!free && inRow[inRow.length - 1] !== id}
-              free={free}
-              lead={inRow[0] === id}
-              reduce={!!reduce}
-              boundsRef={mainRef}
-              cardRef={(el) => { cardRefs.current[id] = el; }}
-              onOpen={() => setOpenId(id)}
-              onLift={() => lift(id)}
-            />
-          );
-        })}
+        {row.map((id) => photo(id, row))}
       </ol>
+      {helloOut && corner && (
+        <ol aria-label="Secret photo" data-below-camera className={`absolute ${landing ? "z-30" : "z-[5]"} right-[24px] lg:right-[40px] bottom-[28px] flex items-end`}>
+          {photo(HELLO.id, [HELLO.id])}
+        </ol>
+      )}
 
-      <PlaygroundStickers constraintsRef={mainRef} reduce={!!reduce} />
+      <SecretsUnderStickers key={round} moved={movedStickers} {...secret} />
+      <PlaygroundStickers constraintsRef={mainRef} reduce={!!reduce} home={round} onMoved={stickerMoved} />
+      <SecretTray found={found} landed={landed} shown={found.length > 0 && (hello === "no" || hello === "due")} reduce={!!reduce} />
+      {flights.map((f) => <SecretFlight key={f.id} id={f.id} from={f.from} reduce={!!reduce} onLand={() => secretLanded(f.id)} />)}
 
       <AnimatePresence>
         {open && <PhotoDetail key={open.id} p={open} tilt={TILTS[printed.indexOf(open.id) % TILTS.length] ?? 0} onClose={close} />}
+        {openId === HELLO.id && <HelloDetail key={HELLO.id} onClose={close} />}
       </AnimatePresence>
 
       <FigmaCursor />
