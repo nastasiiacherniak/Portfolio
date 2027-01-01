@@ -8,7 +8,9 @@ import PlaygroundStickers from "./PlaygroundStickers";
 import { PROJECTS, CAMERA_COLORS, type CameraColorId, type PlaygroundProject } from "./projects";
 import { shutter as shutterSound, eject as ejectSound, develop as developSound, found as foundSound, stickerPickup, stickerDrop, isMuted, setMuted } from "./sound";
 import dragDots from "../../Isons_svg/re-order-dots-horizontal-16-regular.svg";
-import { SEASONS, SeasonBackdrop, SeasonIcon, nextSeason, savedSeason, saveSeason } from "./Seasons";
+import { SEASONS, SeasonBackdrop, nextSeason, savedSeason, savedWeather, saveSeason, saveWeather, type Season } from "./Seasons";
+import SettingsMenu, { soundLabel, weatherLabel } from "./SettingsMenu";
+import { playSeason } from "./ambience";
 import { Weather } from "./Weather";
 import { HELLO, SECRETS, Secret, SecretFlight, SecretTray, SecretsUnderStickers, useRoomForCorner, type SecretId } from "./Secrets";
 import imgHello from "../../images/Hero.webp";
@@ -152,7 +154,7 @@ function SquashTitle({ words, reduce }: { words: string[]; reduce: boolean }) {
 function PhotoFace({ p, developing, compact, covered }: { p: Print; developing: boolean; compact?: boolean; covered?: boolean }) {
   return (
     <>
-      <div className="aspect-square overflow-hidden rounded-[2px] bg-[#1c1f17]">
+      <div className={`aspect-square overflow-hidden bg-[#1c1f17] ${compact ? "rounded-[2px] xl:rounded-[3px]" : "rounded-[2px]"}`}>
         <img src={p.photo} alt="" draggable={false} data-developing={developing} className="pg-photo-image w-full h-full object-cover" />
       </div>
       <div className={`${compact ? "pt-[6px] pb-[4px] hd:pt-[9px]" : "pt-[10px] pb-[6px]"} ${covered ? "pr-[8%] xl:pr-[31%]" : ""} text-left`}>
@@ -585,7 +587,8 @@ export default function Playground() {
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<Toast>(null);
-  const [muted, setMutedState] = useState(isMuted());
+  const [sound, setSound] = useState(!isMuted()); // one switch for the effects and the season's nature sounds
+  const [weather, setWeather] = useState(() => savedWeather(!reduce));
   const [season, setSeason] = useState(savedSeason); // what the button shows
   const [scene, setScene] = useState(season); // what the backdrop shows (follows once the photo is ready)
   const [tipFor, setTipFor] = useState<string | null>(null); // swatch name shown briefly after a tap
@@ -732,8 +735,42 @@ export default function Playground() {
 
   const lift = (id: string) => setLifted((l) => (l[l.length - 1] === id ? l : [...l.filter((x) => x !== id), id]));
 
-  const changeSeason = () => { const s = nextSeason(season); setSeason(s); saveSeason(s); };
-  const toggleMute = () => { const m = !muted; setMuted(m); setMutedState(m); };
+  // With a mouse the cursor's name tag tells what a press did; on touch screens a short message does.
+  const tell = (text: string) => { if (window.matchMedia("(hover: none)").matches) say(text); };
+  const changeSeason = () => {
+    const s = nextSeason(season);
+    setSeason(s);
+    saveSeason(s);
+    tell(SEASONS[s].name);
+  };
+  const toggleWeather = () => { const on = !weather; setWeather(on); saveWeather(on); tell(weatherLabel(season, on)); };
+  const changeSound = () => {
+    const on = !sound;
+    setMuted(!on);
+    setSound(on);
+    playSeason(on ? season : null);
+    tell(soundLabel(on));
+  };
+  // The season's sounds follow the season. Browsers allow sound only after a press, so they begin with the
+  // visitor's first one anywhere on the page.
+  const pressed = useRef(false);
+  useEffect(() => { if (sound && pressed.current) playSeason(season); }, [season, sound]);
+  const wanted = useRef<Season | null>(null);
+  wanted.current = sound ? season : null;
+  useEffect(() => {
+    const first = (e: Event) => {
+      if ((e as KeyboardEvent).key === "Escape") return; // doesn't count as a press for browsers
+      pressed.current = true;
+      if (wanted.current) playSeason(wanted.current);
+    };
+    window.addEventListener("click", first);
+    window.addEventListener("keydown", first);
+    return () => {
+      window.removeEventListener("click", first);
+      window.removeEventListener("keydown", first);
+      playSeason(null); // silence after leaving the page
+    };
+  }, []);
   const reset = () => {
     timers.current.forEach(clearTimeout);
     timers.current = [];
@@ -810,10 +847,10 @@ export default function Playground() {
         <SeasonBackdrop season={season} onShow={setScene} />
       </motion.div>
 
-      {/* snow, petals, rain or leaves, matching the backdrop; off for reduced motion */}
-      {!reduce && <Weather season={scene} paused={!!openId} />}
+      {/* snow, petals, rain or leaves, matching the backdrop; starts off for reduced motion */}
+      <Weather season={weather ? scene : null} paused={!!openId} />
 
-      {/* top bar: navigation, sound and season buttons */}
+      {/* top bar: the way home; the settings menu lies over the stickers, so they never cover it */}
       <header className="relative z-20 flex items-center justify-between px-4 md:px-[40px] pt-4 md:pt-[24px] pointer-events-none [&>*]:pointer-events-auto">
         <motion.div
           initial={reduce ? false : { opacity: 0, y: -12 }}
@@ -828,37 +865,15 @@ export default function Playground() {
             <span aria-hidden="true">←</span> Back Home
           </Link>
         </motion.div>
-        <div className="flex items-center gap-[8px]">
-        <motion.button
-          type="button"
-          onClick={toggleMute}
-          aria-pressed={!muted}
-          aria-label="Sound"
-          data-cursor-label={muted ? "Sound off" : "Sound on"}
-          data-cursor-side="left"
-          initial={reduce ? false : { opacity: 0, y: -12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.08, duration: 0.5, ease: easeOut }}
-          className="pg-btn-light size-[44px] rounded-full flex items-center justify-center"
-        >
-          {/* waveform; the bars sink to a row of dots when the sound is off */}
-          <span aria-hidden="true" data-muted={muted} className="pg-wave"><i /><i /><i /><i /><i /></span>
-        </motion.button>
-        <motion.button
-          type="button"
-          onClick={changeSeason}
-          aria-label={`Season: ${SEASONS[season].name}. Switch to ${SEASONS[nextSeason(season)].name.toLowerCase()}`}
-          data-cursor-label={SEASONS[season].name}
-          data-cursor-side="left"
-          initial={reduce ? false : { opacity: 0, y: -12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.16, duration: 0.5, ease: easeOut }}
-          className="pg-season-btn pg-btn-light size-[44px] rounded-full flex items-center justify-center"
-        >
-          <SeasonIcon season={season} reduce={!!reduce} />
-        </motion.button>
-        </div>
       </header>
+      <motion.div
+        initial={reduce ? false : { opacity: 0, y: -12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 1.08, duration: 0.5, ease: easeOut }}
+        className="absolute z-[42] right-4 md:right-[40px] top-4 md:top-[24px] pointer-events-none"
+      >
+        <SettingsMenu season={season} onSeason={changeSeason} weather={weather} onWeather={toggleWeather} sound={sound} onSound={changeSound} reduce={!!reduce} />
+      </motion.div>
 
       {/* headline: text elements appear one by one */}
       <section className="relative z-10 text-center px-4 mt-[18px] md:mt-[8px] pointer-events-none">

@@ -35,6 +35,12 @@ function audio() {
   return ctx;
 }
 
+/** For longer sounds (see ambience.ts): the running context and the output to play into. */
+export function audioOut() {
+  const c = audio();
+  return c && master ? { ctx: c, out: master as AudioNode } : null;
+}
+
 function noiseBurst(at: number, { freq, q = 1, level, attack = 0.001, decay }: { freq: number; q?: number; level: number; attack?: number; decay: number }) {
   if (!ctx || !master || !noise) return;
   const src = ctx.createBufferSource();

@@ -182,11 +182,11 @@ function startFall(season: Season, w: number, h: number, share: number): Fall {
   return { season, kind, art: sprites(season), list, alpha: 0, leaving: false };
 }
 
-/** `season` follows the backdrop; `paused` freezes the weather while a project window covers it. */
-export function Weather({ season, paused }: { season: Season; paused: boolean }) {
+/** `season` follows the backdrop (`null`: the weather clears up); `paused` freezes it while a project window covers it. */
+export function Weather({ season, paused }: { season: Season | null; paused: boolean }) {
   const back = useRef<HTMLCanvasElement>(null);
   const front = useRef<HTMLCanvasElement>(null);
-  const api = useRef<{ show: (s: Season) => void; pause: (p: boolean) => void }>();
+  const api = useRef<{ show: (s: Season | null) => void; pause: (p: boolean) => void }>();
   const first = useRef({ season, paused });
 
   useEffect(() => {
@@ -286,6 +286,7 @@ export function Weather({ season, paused }: { season: Season; paused: boolean })
         g.clearRect(0, 0, layers[i].width, layers[i].height);
       });
       falls = falls.filter((f) => !f.leaving || f.alpha > 0);
+      if (!falls.length) { cancelAnimationFrame(raf); return; } // clear sky: nothing to paint
       for (const f of falls) {
         f.alpha = Math.min(1, Math.max(0, f.alpha + (f.leaving ? -dt : dt) / FADE));
         ctx.forEach((g, i) => g.setTransform(scales[i], 0, 0, scales[i], 0, 0));
@@ -299,20 +300,22 @@ export function Weather({ season, paused }: { season: Season; paused: boolean })
       cancelAnimationFrame(raf);
       last = 0;
       frames = spent = 0;
-      if (ready && !stopped && !document.hidden) raf = requestAnimationFrame(frame);
+      if (ready && !stopped && !document.hidden && falls.length) raf = requestAnimationFrame(frame);
     };
-    const show = (s: Season) => {
+    const show = (s: Season | null) => {
       season = s;
       if (!ready || falls.some((f) => f.season === s && !f.leaving)) return;
+      const idle = !falls.length;
       falls.forEach((f) => { f.leaving = true; });
-      falls.push(startFall(s, w, h, share()));
+      if (s) falls.push(startFall(s, w, h, share()));
+      if (idle) run();
     };
 
     resize();
     const size = new ResizeObserver(resize);
     size.observe(layers[0]);
     document.addEventListener("visibilitychange", run);
-    const start = window.setTimeout(() => { ready = true; show(season); run(); }, START_DELAY);
+    const start = window.setTimeout(() => { ready = true; show(season); }, START_DELAY);
     api.current = { show, pause: (p) => { if (p !== stopped) { stopped = p; run(); } } };
     return () => {
       window.clearTimeout(start);

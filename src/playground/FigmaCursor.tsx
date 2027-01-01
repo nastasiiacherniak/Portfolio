@@ -76,9 +76,7 @@ export default function FigmaCursor({ values: v = CURSOR_DEFAULTS, gradient = DE
     // A press can rename what it is resting on (sound on/off, the season), remove it or cover it: read
     // the name again from whatever is under the pointer now.
     let reread = 0;
-    const onClick = (e: MouseEvent) => {
-      const target = (e.target as Element | null)?.closest?.("[data-cursor-label]");
-      if (!target) return;
+    const onClick = () => {
       window.clearTimeout(reread);
       reread = window.setTimeout(() => {
         setLabel(document.elementFromPoint(tx, ty)?.closest("[data-cursor-label]")?.getAttribute("data-cursor-label") || null);

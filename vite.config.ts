@@ -47,6 +47,8 @@ export default defineConfig({
           if (/[\\/]node_modules[\\/](react|react-dom|react-router|scheduler)[\\/]/.test(id)) return 'react'
           // Three.js is used only by the Playground: its own chunk keeps it off the homepage.
           if (/[\\/]node_modules[\\/]three[\\/]/.test(id)) return 'three'
+          // Only the Playground's menu uses this one: it stays with that page.
+          if (/[\\/]node_modules[\\/]liquid-gooey[\\/]/.test(id)) return
           // The Playground's fonts stay with that page's CSS.
           if (id.includes('@fontsource')) return
           return 'vendor'

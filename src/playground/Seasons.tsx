@@ -48,6 +48,15 @@ export function saveSeason(s: Season) {
   try { sessionStorage.setItem(KEY, s); } catch { /* storage blocked */ }
 }
 
+// The weather effect is on unless the visitor turned it off (or prefers reduced motion).
+const WEATHER_KEY = "playground-weather";
+export function savedWeather(byDefault: boolean) {
+  try { const v = sessionStorage.getItem(WEATHER_KEY); return v ? v === "on" : byDefault; } catch { return byDefault; }
+}
+export function saveWeather(on: boolean) {
+  try { sessionStorage.setItem(WEATHER_KEY, on ? "on" : "off"); } catch { /* storage blocked */ }
+}
+
 /** One photo of the backdrop. It fades in over the previous one once it is ready to paint. */
 function Layer({ season, first, onShow, onCovered, onFail }: { season: Season; first: boolean; onShow: () => void; onCovered: () => void; onFail: () => void }) {
   const img = useRef<HTMLImageElement>(null);
@@ -119,7 +128,7 @@ const each = (n: number) => Array.from({ length: n }, (_, i) => (360 / n) * i);
 
 function Glyph({ season }: { season: Season }) {
   return (
-    <svg className="pg-season-glyph" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {season === "spring" && (
         <>
           {each(5).map((a) => <path key={a} d={PETAL} transform={`rotate(${a} 12 12)`} />)}

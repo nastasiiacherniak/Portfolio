@@ -65,7 +65,8 @@
   text-shadow: 0 0 3px var(--pg-count-glow), 0 0 10px var(--pg-count-glow);
   transition: color 0.9s, text-shadow 0.9s;
 }
-.pg-root[data-season="autumn"] header :focus-visible { outline-color: #fff8ee; }
+.pg-root[data-season="autumn"] header :focus-visible,
+.pg-root[data-season="autumn"] .pg-tools :focus-visible { outline-color: #fff8ee; }
 
 /* Camera stage: as large as the viewport height allows; the canvas's empty top/bottom margins
    tuck under the headline and controls (it is transparent; only the camera itself takes clicks). */
@@ -107,8 +108,8 @@
 
 /* ---- Figma spec buttons (.pg-btn-light) ---- */
 .pg-btn-light {
-  border: 0.5px solid rgba(255, 255, 255, 0.15);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9) 0%, rgba(238, 238, 236, 0.8) 100%);
+  border: 0;
+  background: linear-gradient(180deg, rgba(245, 245, 245, 0.8) 0%, rgba(237, 237, 237, 0.8) 100%);
   color: #141414;
   box-shadow:
     inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
@@ -142,19 +143,52 @@
   background: #202020;
 }
 
-/* sound button: five bars, as in the season button's reference video */
+/* ---- settings menu: the surface (and its shadow) is drawn by liquid-gooey, the buttons only hold icons ---- */
+.pg-tool {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: #141414;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: background 0.2s;
+}
+.pg-tools [data-gooey-svg] { opacity: 0.8; }
+/* the liquid edge lies half a pixel outside its shape; this brings it back to the button's 44px */
+.pg-tools [data-gooey-svg] rect { x: calc(var(--reach) + 0.5px); y: 0.5px; width: 43px; height: 43px; rx: 21.5px; }
+/* the bright rim of .pg-btn-light */
+.pg-tool::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1), inset 0 3px 3px rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+  transition: opacity 0.2s calc(0.2s + var(--i, 0) * 0.04s);
+}
+.pg-tool[data-shown="false"]::before { opacity: 0; transition: opacity 0.1s; }
+.pg-tool:hover { background: rgba(255, 255, 255, 0.4); }
+.pg-tool:active { background: rgba(0, 0, 0, 0.06); }
+.pg-tool-icon { display: block; transition: opacity 0.2s calc(0.15s + var(--i, 0) * 0.04s), scale 0.3s calc(0.13s + var(--i, 0) * 0.04s) cubic-bezier(0.22, 1, 0.36, 1); }
+/* gathered behind the corner button: out of reach, also for the keyboard */
+.pg-tool[data-shown="false"] { visibility: hidden; pointer-events: none; transition: visibility 0s 0.25s; }
+.pg-tool[data-shown="false"] .pg-tool-icon { opacity: 0; scale: 0.5; transition: opacity 0.12s, scale 0.2s; }
+.pg-weather-drops { transition: opacity 0.25s; }
+.pg-weather-slash { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; transition: stroke-dashoffset 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.1s; }
+.pg-weather[data-on="false"] .pg-weather-drops { opacity: 0; }
+.pg-weather[data-on="false"] .pg-weather-slash { stroke-dashoffset: 0; opacity: 1; }
+
+/* sounds: five bars, as in the season button's reference video */
 .pg-wave { display: flex; align-items: center; gap: 2px; height: 14px; }
 .pg-wave i { width: 2px; height: 14px; border-radius: 1px; background: currentColor; transition: height 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 .pg-wave i:nth-child(2), .pg-wave i:nth-child(4) { height: 10px; transition-delay: 0.03s; }
 .pg-wave i:first-child, .pg-wave i:last-child { height: 6px; transition-delay: 0.06s; }
 .pg-wave[data-muted="true"] i { height: 2px; }
 @media (prefers-reduced-motion: reduce) { .pg-wave i { transition: none; } }
-
-/* season icon: straight at rest, a small tilt under the cursor */
-.pg-season-glyph { transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .pg-season-btn:hover .pg-season-glyph { transform: rotate(12deg); }
-}
 
 /* ---- camera colour pickers: Figma spec ---- */
 .pg-picker-panel {
@@ -272,13 +306,14 @@
   transition: scale 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .pg-slot[data-dragging] { scale: 1.04; }
+.pg-slot .pg-photo { border-top-left-radius: 0; } /* the tab carries on the card's left side */
 .pg-slot[data-dragging] .pg-photo {
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04), 0 22px 40px rgba(20, 40, 10, 0.3);
 }
 /* The button is the hit area: the visible tab plus 8px around it and a strip of the card below. */
 .pg-drag {
   position: absolute;
-  left: calc(clamp(9px, 6cqw, 14px) - 8px);
+  left: -8px;
   bottom: calc(100% - 7px);
   padding: 8px 8px 7px;
   touch-action: none;
@@ -288,40 +323,32 @@
   outline: none;
 }
 .pg-tab {
-  --r: clamp(4px, 3.5cqw, 6px);
+  --r: 4px; /* as the card's corners */
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: clamp(22px, 15cqw, 28px);
-  height: clamp(10px, 7cqw, 13px);
+  width: clamp(22px, 19.3cqw, 36px);
+  height: clamp(11px, 9.6cqw, 18px);
   margin-bottom: -1px; /* overlaps the card edge so no seam shows */
   background: var(--pg-paper);
   border-radius: var(--r) var(--r) 0 0;
   animation: pg-tab-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-/* concave corners where the tab meets the card */
-.pg-tab::before,
+/* concave corner where the tab meets the card's top edge */
 .pg-tab::after {
   content: "";
   position: absolute;
-  bottom: 0;
+  bottom: 1px;
+  left: 100%;
   width: var(--r);
   height: var(--r);
-}
-.pg-tab::before {
-  right: 100%;
-  background: radial-gradient(circle at 0 0, transparent calc(var(--r) - 0.5px), var(--pg-paper) var(--r));
-}
-.pg-tab::after {
-  left: 100%;
   background: radial-gradient(circle at 100% 0, transparent calc(var(--r) - 0.5px), var(--pg-paper) var(--r));
 }
 .pg-tab img {
-  width: clamp(13px, 9cqw, 16px);
+  width: clamp(13px, 9.6cqw, 18px);
   height: auto;
-  margin-top: 1px;
-  opacity: 0.7;
+  opacity: 0.85;
   pointer-events: none;
   transition: opacity 0.2s;
 }
