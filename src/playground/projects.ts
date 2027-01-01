@@ -4,10 +4,10 @@ import imgRinesk from "../../images/Rinesk_min.webp";
 import imgFincube from "../../images/Fincube_min.webp";
 import imgBrush from "../../images/Brushbuddy_var_min.webp";
 import imgJukra from "../../images/Jukrassic Pork_min.webp";
-import heroRinesk from "@/imports/rinesk/hero.webp";
-import heroFincube from "@/imports/fincube/hero.webp";
+import heroRinesk from "@/imports/playground/window/rinesk-hero.webp";
+import heroFincube from "@/imports/playground/window/fincube-hero.webp";
 import heroBrush from "@/imports/brushbuddy/hero.webp";
-import heroJukra from "@/imports/jukrassic/hero.webp";
+import heroJukra from "@/imports/playground/window/jukrassic-hero.webp";
 // more images for the opened view's slideshow (Case study page/<project>/... originals)
 import rineskOutcomes3 from "@/imports/rinesk/outcomes-3.webp"; // Outcomes_IMG_3
 import rineskOutcomes4 from "@/imports/rinesk/outcomes-4.webp"; // Outcomes_IMG_4
